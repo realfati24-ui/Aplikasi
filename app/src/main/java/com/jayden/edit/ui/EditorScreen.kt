@@ -1,0 +1,436 @@
+@file:OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, UnstableApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+package com.jayden.edit.ui
+
+import android.content.Intent
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.jayden.edit.data.Prefs
+import com.jayden.edit.data.tr
+import com.jayden.edit.engine.KeyframeEngine
+import com.jayden.edit.engine.TimelineOps
+import com.jayden.edit.media.FxCatalog
+import com.jayden.edit.media.Preview
+import com.jayden.edit.media.ThumbCache
+import com.jayden.edit.model.*
+import kotlinx.coroutines.delay
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+private enum class Tool(val icon: androidx.compose.ui.graphics.vector.ImageVector, val id: String, val en: String) {
+    EDIT(Icons.Filled.ContentCut, "Edit", "Edit"), AUDIO(Icons.Filled.MusicNote, "Audio", "Audio"),
+    TEXT(Icons.Filled.TextFields, "Teks", "Text"), STICKER(Icons.Filled.EmojiEmotions, "Stiker", "Sticker"),
+    FX(Icons.Filled.AutoAwesome, "Efek", "Effects"), FILTER(Icons.Filled.Tune, "Filter", "Filter"),
+    KEY(Icons.Filled.Timeline, "Keyframe", "Keyframe"), TRANS(Icons.Filled.SwapHoriz, "Transisi", "Transition")
+}
+
+@Composable
+fun EditorScreen(vm: MainVM, onBack: () -> Unit, onExport: () -> Unit) {
+    val ctx = LocalContext.current
+    val p = vm.project ?: run { onBack(); return }
+    val preview = remember { Preview(ctx) }
+    DisposableEffect(Unit) { onDispose { preview.release() } }
+    var playing by remember { mutableStateOf(false) }
+    var tool by remember { mutableStateOf<Tool?>(Tool.EDIT) }
+    var fullscreen by remember { mutableStateOf(false) }
+    var safeArea by remember { mutableStateOf(false) }
+    var dpPerSec by remember { mutableFloatStateOf(70f) }
+    var renaming by remember { mutableStateOf(false) }
+    var aspectMenu by remember { mutableStateOf(false) }
+    val total = TimelineOps.totalMs(p)
+
+    LaunchedEffect(p) { preview.load(p); preview.setQuality(Prefs.previewQuality) }
+    LaunchedEffect(playing) {
+        if (playing) {
+            if (vm.playheadMs >= total - 50) { preview.seek(0); vm.playheadMs = 0 }
+            preview.play()
+            while (playing) {
+                val cur = vm.project ?: break
+                vm.playheadMs = preview.positionMs().coerceAtMost(TimelineOps.totalMs(cur))
+                preview.syncAudio(cur, vm.playheadMs, true)
+                if (preview.ended() || vm.playheadMs >= TimelineOps.totalMs(cur) - 20) playing = false
+                delay(16)
+            }
+        }
+        preview.pause()
+    }
+    fun seek(ms: Long) { val m = ms.coerceIn(0, max(total, 1)); vm.playheadMs = m; preview.seek(m); preview.syncAudio(p, m, false) }
+
+    val media = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { runCatching { ctx.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+        if (uris.isNotEmpty()) vm.addMedia(uris)
+    }
+    val landscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
+
+    @Composable fun PreviewArea(mod: Modifier) = Column(mod) {
+        Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
+            BoxWithConstraints(Modifier.aspectRatio(p.aspectW / p.aspectH.toFloat()).clip(RoundedCornerShape(6.dp)).background(Color.Black)) {
+                AndroidView({ c -> PlayerView(c).apply { player = preview.player; useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM; setShutterBackgroundColor(android.graphics.Color.TRANSPARENT) } }, Modifier.fillMaxSize())
+                val hPx = with(LocalDensity.current) { maxHeight.toPx() }
+                (TimelineOps.clips(p, TrackType.TEXT) + TimelineOps.clips(p, TrackType.STICKER)).filter { vm.playheadMs >= it.startMs && vm.playheadMs < it.endMs }.forEach { c ->
+                    val rel = vm.playheadMs - c.startMs
+                    val kf = c.keyframes
+                    val sc = KeyframeEngine.value(kf["scale"], rel, c.scale)
+                    Text(c.text, color = Color(c.textColor), fontSize = with(LocalDensity.current) { (c.textSize * hPx / 1080f).toSp() },
+                        fontWeight = if (c.bold) FontWeight.Bold else FontWeight.Normal, fontStyle = if (c.italic) FontStyle.Italic else FontStyle.Normal,
+                        modifier = Modifier.align(Alignment.Center)
+                            .offset(x = maxWidth / 2 * KeyframeEngine.value(kf["posX"], rel, c.posX), y = -(maxHeight / 2) * KeyframeEngine.value(kf["posY"], rel, c.posY))
+                            .graphicsLayer { scaleX = sc; scaleY = sc; rotationZ = -KeyframeEngine.value(kf["rotation"], rel, c.rotation); alpha = KeyframeEngine.value(kf["opacity"], rel, c.opacity) }
+                            .then(if (vm.selectedId == c.id) Modifier.border(1.dp, JColors.Cyan) else Modifier))
+                }
+                if (safeArea) Box(Modifier.fillMaxSize().padding(maxWidth * .05f, maxHeight * .05f).border(1.dp, JColors.Cyan.copy(alpha = .7f)))
+            }
+        }
+        Row(Modifier.fillMaxWidth().background(JColors.Navy2).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("%d:%02d.%02d / %d:%02d".format(vm.playheadMs / 60000, vm.playheadMs / 1000 % 60, vm.playheadMs % 1000 / 10, total / 60000, total / 1000 % 60), color = JColors.Text, fontSize = 12.sp)
+            Row {
+                IconButton({ seek(vm.playheadMs - 33) }) { Icon(Icons.Filled.SkipPrevious, null, tint = Color.White) }
+                IconButton({ playing = !playing }) { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, tint = JColors.Cyan, modifier = Modifier.size(34.dp)) }
+                IconButton({ seek(vm.playheadMs + 33) }) { Icon(Icons.Filled.SkipNext, null, tint = Color.White) }
+            }
+            Row {
+                IconButton({ safeArea = !safeArea }) { Icon(Icons.Filled.GridOn, null, tint = if (safeArea) JColors.Cyan else JColors.Muted) }
+                Box {
+                    IconButton({ aspectMenu = true }) { Icon(Icons.Filled.Crop, null, tint = JColors.Text) }
+                    DropdownMenu(aspectMenu, { aspectMenu = false }) {
+                        listOf(16 to 9, 9 to 16, 1 to 1, 4 to 5, 21 to 9).forEach { (w, h) -> DropdownMenuItem({ Text("$w:$h") }, { vm.setAspect(w, h); aspectMenu = false }) }
+                    }
+                }
+                IconButton({ fullscreen = !fullscreen }) { Icon(Icons.Filled.Fullscreen, null, tint = JColors.Text) }
+            }
+        }
+    }
+
+    @Composable fun Bottom(mod: Modifier) = Column(mod) {
+        TimelineView(vm, p, dpPerSec, playing, ::seek, { dpPerSec = it }, Modifier.weight(1f))
+        tool?.let { t -> Box(Modifier.fillMaxWidth().heightIn(max = 230.dp).background(JColors.Navy2).verticalScroll(rememberScrollState()).padding(10.dp)) {
+            ToolPanel(t, vm, p, { media.launch(arrayOf("video/*", "image/*")) }, { media.launch(arrayOf("audio/*")) })
+        } }
+        LazyRow(Modifier.fillMaxWidth().background(JColors.Navy).padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            items(Tool.values().toList()) { t ->
+                Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable { tool = if (tool == t) null else t }.padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(t.icon, null, tint = if (tool == t) JColors.Cyan else JColors.Text); Text(tr(t.id, t.en), fontSize = 10.sp, color = if (tool == t) JColors.Cyan else JColors.Text)
+                }
+            }
+        }
+    }
+
+    Column(Modifier.screenBg().statusBarsPadding().navigationBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ playing = false; vm.saveNow(); onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White) }
+            Text(p.name, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f).clickable { renaming = true })
+            IconButton({ vm.undo() }, enabled = vm.canUndo) { Icon(Icons.Filled.Undo, null, tint = if (vm.canUndo) Color.White else Color.Gray) }
+            IconButton({ vm.redo() }, enabled = vm.canRedo) { Icon(Icons.Filled.Redo, null, tint = if (vm.canRedo) Color.White else Color.Gray) }
+            IconButton({ vm.saveNow() }) { Icon(Icons.Filled.Save, null, tint = Color.White) }
+            GradientButton(tr("Ekspor", "Export"), { playing = false; vm.saveNow(); onExport() }, Modifier.padding(end = 6.dp).height(40.dp))
+        }
+        if (landscape) Row(Modifier.weight(1f)) { PreviewArea(Modifier.weight(1f)); if (!fullscreen) Bottom(Modifier.weight(1.3f)) }
+        else Column(Modifier.weight(1f)) {
+            PreviewArea(Modifier.weight(if (fullscreen) 1f else .9f)); if (!fullscreen) Bottom(Modifier.weight(1.25f))
+        }
+    }
+    if (renaming) {
+        var n by remember { mutableStateOf(p.name) }
+        AlertDialog({ renaming = false }, title = { Text(tr("Ganti nama project", "Rename project")) }, text = { OutlinedTextField(n, { n = it }, singleLine = true) },
+            confirmButton = { TextButton({ vm.rename(n); renaming = false }) { Text("OK") } })
+    }
+}
+
+// ============================ TIMELINE ============================
+@Composable
+private fun TimelineView(vm: MainVM, p: Project, dpPerSec: Float, playing: Boolean, seek: (Long) -> Unit, setZoom: (Float) -> Unit, modifier: Modifier) {
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    val dpPerMs = dpPerSec / 1000f
+    fun x(ms: Long): Dp = (ms * dpPerMs).dp
+    val total = TimelineOps.totalMs(p)
+    val contentW = x(max(total + 6000, 12000))
+    LaunchedEffect(vm.playheadMs, playing) { if (playing) scroll.scrollTo(max(0, with(density) { x(vm.playheadMs).roundToPx() } - 250)) }
+
+    Column(modifier.background(JColors.bg)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Timeline", "Timeline"), color = JColors.Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
+            IconButton({ setZoom((dpPerSec / 1.4f).coerceAtLeast(15f)) }, Modifier.size(28.dp)) { Icon(Icons.Filled.ZoomOut, null, tint = JColors.Text) }
+            IconButton({ setZoom((dpPerSec * 1.4f).coerceAtMost(500f)) }, Modifier.size(28.dp)) { Icon(Icons.Filled.ZoomIn, null, tint = JColors.Text) }
+        }
+        Row(Modifier.weight(1f).fillMaxWidth()) {
+            Column(Modifier.width(34.dp)) {
+                Spacer(Modifier.height(22.dp))
+                listOf(Icons.Filled.Movie, Icons.Filled.MusicNote, Icons.Filled.TextFields, Icons.Filled.EmojiEmotions).forEach {
+                    Box(Modifier.height(44.dp).fillMaxWidth(), contentAlignment = Alignment.Center) { Icon(it, null, tint = JColors.Muted, modifier = Modifier.size(18.dp)) } }
+            }
+            Box(Modifier.weight(1f).horizontalScroll(scroll)) {
+                Column(Modifier.width(contentW)) {
+                    // ruler: tap / drag untuk seek
+                    Box(Modifier.fillMaxWidth().height(22.dp).background(JColors.Navy2)
+                        .pointerInput(dpPerSec) { detectTapGestures { o -> seek((o.x / density.density / dpPerMs).toLong()) } }
+                        .pointerInput(dpPerSec) { detectHorizontalDragGestures { c, _ -> seek((c.position.x / density.density / dpPerMs).toLong()) } }) {
+                        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                            val step = if (dpPerSec < 40) 5 else if (dpPerSec < 120) 1 else 1
+                            var s = 0
+                            while (s * 1000 * dpPerMs * density.density < size.width) {
+                                val xx = s * 1000 * dpPerMs * density.density
+                                drawLine(JColors.Muted, Offset(xx, size.height * .55f), Offset(xx, size.height), 1f)
+                                drawContext.canvas.nativeCanvas.drawText("%d:%02d".format(s / 60, s % 60), xx + 4, size.height * .6f,
+                                    android.graphics.Paint().apply { color = android.graphics.Color.LTGRAY; textSize = 22f })
+                                s += step * if (dpPerSec < 40) 5 else 1
+                            }
+                        }
+                    }
+                    TrackType.values().forEach { tt ->
+                        Box(Modifier.fillMaxWidth().height(44.dp).padding(vertical = 3.dp).background(Color(0x14FFFFFF))) {
+                            TimelineOps.clips(p, tt).forEach { c -> ClipBox(vm, c, dpPerMs, ::x) }
+                        }
+                    }
+                }
+                // playhead
+                Box(Modifier.offset(x = x(vm.playheadMs)).width(2.dp).fillMaxHeight().background(Color.White))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClipBox(vm: MainVM, c: Clip, dpPerMs: Float, x: (Long) -> Dp) {
+    val ctx = LocalContext.current
+    val density = LocalDensity.current.density
+    val selected = vm.selectedId == c.id
+    var dragMs by remember(c.id, c.startMs) { mutableFloatStateOf(0f) }
+    val color = when (c.track) { TrackType.VIDEO -> Color(0xFF1D4ED8); TrackType.AUDIO -> Color(0xFF0E9AA7); TrackType.TEXT -> Color(0xFF5B6CFF); TrackType.STICKER -> Color(0xFF2563EB) }
+    val thumb by produceState<Bitmap?>(null, c.uri, c.srcInMs) { if (c.track == TrackType.VIDEO) value = ThumbCache.load(ctx, c.uri, c.isImage, c.srcInMs) }
+
+    Box(Modifier.offset(x = x(c.startMs) + (dragMs / density / dpPerMs * dpPerMs).dp).width(x(c.durMs)).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(color)
+        .border(if (selected) 2.dp else 0.dp, if (selected) JColors.Cyan else Color.Transparent, RoundedCornerShape(8.dp))
+        .pointerInput(c.id) { detectTapGestures { vm.selectedId = c.id } }
+        .pointerInput(c.id, c.startMs) {
+            detectDragGesturesAfterLongPress(
+                onDragStart = { vm.selectedId = c.id },
+                onDrag = { ch, d -> ch.consume(); dragMs += d.x },
+                onDragEnd = { val ms = (dragMs / density / dpPerMs).toLong(); dragMs = 0f; vm.moveClip(c.id, c.startMs + ms) },
+                onDragCancel = { dragMs = 0f })
+        }) {
+        thumb?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = .55f) }
+        if (c.track == TrackType.AUDIO) {
+            val wave = vm.waves[c.uri]
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                wave?.let { w -> val n = w.size; val fullW = size.width / (c.durMs.toFloat() / ((c.srcLenMs.takeIf { it > 0 } ?: c.srcOutMs).toFloat() / c.speed)).coerceAtLeast(.01f)
+                    for (i in 0 until n) { val xx = i.toFloat() / n * fullW - (c.srcInMs / c.speed) / ((c.srcLenMs.takeIf { it > 0 } ?: c.srcOutMs) / c.speed) * fullW
+                        if (xx in 0f..size.width) { val h = w[i] * size.height * .9f; drawLine(Color.White.copy(alpha = .8f), Offset(xx, size.height / 2 - h / 2), Offset(xx, size.height / 2 + h / 2), 1.5f) } } }
+                c.beats.forEach { b -> val xx = ((b - c.srcInMs) / c.speed) * dpPerMs * density
+                    if (xx in 0f..size.width) drawLine(Color(0xFFFFB020), Offset(xx, 0f), Offset(xx, size.height), 2f) }
+            }
+        }
+        Text(c.name.ifEmpty { c.text }, color = Color.White, fontSize = 10.sp, maxLines = 1, modifier = Modifier.padding(start = 16.dp, top = 2.dp, end = 16.dp))
+        // keyframe indicators
+        c.keyframes.values.flatten().map { it.t }.distinct().forEach { t ->
+            Box(Modifier.offset(x = x(t) - 3.dp, y = 28.dp).size(7.dp).rotate(45f).background(JColors.Cyan))
+        }
+        if (c.trOut != null) Box(Modifier.align(Alignment.CenterEnd).size(10.dp).clip(RoundedCornerShape(50)).background(Color(0xFFFFB020)))
+        if (selected) {
+            Box(Modifier.align(Alignment.CenterStart).width(16.dp).fillMaxHeight().background(JColors.Cyan.copy(alpha = .85f))
+                .pointerInput(c.id) { detectHorizontalDragGestures { ch, d -> ch.consume(); vm.trimStart(c.id, (d / density / dpPerMs).toLong()) } })
+            Box(Modifier.align(Alignment.CenterEnd).width(16.dp).fillMaxHeight().background(JColors.Cyan.copy(alpha = .85f))
+                .pointerInput(c.id) { detectHorizontalDragGestures { ch, d -> ch.consume(); vm.trimEnd(c.id, (d / density / dpPerMs).toLong()) } })
+        }
+    }
+}
+
+// ============================ PANELS ============================
+@Composable
+private fun ToolPanel(tool: Tool, vm: MainVM, p: Project, addVideo: () -> Unit, addAudio: () -> Unit) {
+    val c = vm.selected
+    when (tool) {
+        Tool.EDIT -> Column {
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                SmallBtn(Icons.Filled.Add, tr("Media", "Media"), addVideo)
+                SmallBtn(Icons.Filled.ContentCut, "Split", { vm.split() }, c != null)
+                SmallBtn(Icons.Filled.ContentCopy, tr("Duplikat", "Duplicate"), { vm.duplicate() }, c != null)
+                SmallBtn(Icons.Filled.Delete, tr("Hapus", "Delete"), { vm.delete() }, c != null)
+                SmallBtn(Icons.Filled.Pause, "Freeze", { vm.freezeFrame() }, c != null)
+                SmallBtn(Icons.Filled.Flip, "Flip", { vm.updateSel { it.copy(flipH = !it.flipH) } }, c != null)
+                SmallBtn(Icons.Filled.RotateRight, "90°", { vm.updateSel { it.copy(rotation = (it.rotation + 90) % 360) } }, c != null)
+                SmallBtn(Icons.Filled.VolumeOff, "Mute", { vm.updateSel { it.copy(muted = !it.muted) } }, c != null)
+            }
+            if (c == null) Text(tr("Pilih klip di timeline", "Select a clip on the timeline"), color = JColors.Muted, fontSize = 12.sp)
+            else {
+                if (c.track == TrackType.VIDEO || c.track == TrackType.TEXT || c.track == TrackType.STICKER) {
+                    PropSlider(vm, c, "scale", tr("Skala", "Scale"), .1f..3f); PropSlider(vm, c, "rotation", tr("Rotasi", "Rotate"), -180f..180f)
+                    PropSlider(vm, c, "opacity", "Opacity", 0f..1f); PropSlider(vm, c, "posX", "Pos X", -1f..1f); PropSlider(vm, c, "posY", "Pos Y", -1f..1f)
+                }
+                if (c.track != TrackType.TEXT && c.track != TrackType.STICKER && !c.isImage)
+                    LabeledSlider(tr("Kecepatan", "Speed"), c.speed, .25f..4f, { v -> vm.updateSel("speed") { it.copy(speed = v) } }) { "%.2fx".format(it) }
+                if (c.track == TrackType.TEXT || c.track == TrackType.STICKER || c.isImage)
+                    LabeledSlider(tr("Durasi", "Duration"), c.durMs / 1000f, .5f..30f, { v -> vm.updateSel("dur") { it.copy(srcOutMs = it.srcInMs + (v * 1000).toLong()) } }) { "%.1fs".format(it) }
+            }
+        }
+        Tool.AUDIO -> Column {
+            Row { SmallBtn(Icons.Filled.Add, tr("Impor Audio", "Import Audio"), addAudio)
+                SmallBtn(Icons.Filled.GraphicEq, tr("Potong di Beat", "Cut on Beats"), { vm.cutOnBeats() }, c?.track == TrackType.AUDIO) }
+            if (c != null && (c.track == TrackType.AUDIO || c.track == TrackType.VIDEO)) {
+                LabeledSlider("Volume", c.volume, 0f..2f, { v -> vm.updateSel("vol") { it.copy(volume = v) } })
+                if (c.track == TrackType.AUDIO) {
+                    LabeledSlider("Fade in", c.fadeInMs / 1000f, 0f..5f, { v -> vm.updateSel("fi") { it.copy(fadeInMs = (v * 1000).toLong()) } }) { "%.1fs".format(it) }
+                    LabeledSlider("Fade out", c.fadeOutMs / 1000f, 0f..5f, { v -> vm.updateSel("fo") { it.copy(fadeOutMs = (v * 1000).toLong()) } }) { "%.1fs".format(it) }
+                    LabeledSlider(tr("Kecepatan", "Speed"), c.speed, .5f..2f, { v -> vm.updateSel("aspd") { it.copy(speed = v) } }) { "%.2fx".format(it) }
+                    Text(tr("Beat terdeteksi: ", "Beats detected: ") + c.beats.size, color = JColors.Muted, fontSize = 12.sp)
+                }
+            } else Text(tr("Pilih klip audio/video", "Select an audio/video clip"), color = JColors.Muted, fontSize = 12.sp)
+        }
+        Tool.TEXT -> {
+            var txt by remember(c?.id) { mutableStateOf(if (c?.track == TrackType.TEXT) c.text else "") }
+            val colors = listOf(0xFFFFFFFF, 0xFF22D3EE, 0xFF3B82F6, 0xFFFBBF24, 0xFFFF5A5A, 0xFF000000).map { it.toInt() }
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(txt, { txt = it; if (c?.track == TrackType.TEXT) vm.updateSel("txt") { cl -> cl.copy(text = it, name = it) } }, Modifier.weight(1f), singleLine = true, placeholder = { Text(tr("Ketik teks…", "Type text…")) })
+                    SmallBtn(Icons.Filled.Add, tr("Tambah", "Add"), { if (txt.isNotBlank()) vm.addText(txt) })
+                }
+                if (c?.track == TrackType.TEXT) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        colors.forEach { col -> Box(Modifier.padding(4.dp).size(26.dp).clip(RoundedCornerShape(50)).background(Color(col)).border(1.dp, Color.White, RoundedCornerShape(50)).clickable { vm.updateSel { it.copy(textColor = col) } }) }
+                        JChip("B", c.bold) { vm.updateSel { it.copy(bold = !it.bold) } }; JChip("I", c.italic) { vm.updateSel { it.copy(italic = !it.italic) } }
+                    }
+                    LabeledSlider(tr("Ukuran", "Size"), c.textSize, 20f..240f, { v -> vm.updateSel("tsz") { it.copy(textSize = v) } }) { "%.0f".format(it) }
+                    Row { JChip(tr("Animasi: Fade", "Anim: Fade"), false) { animText(vm, c, "fade") }; JChip("Pop", false) { animText(vm, c, "pop") }; JChip("Slide", false) { animText(vm, c, "slide") } }
+                }
+            }
+        }
+        Tool.STICKER -> androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth()) { EMOJIS.forEach { e -> Text(e, fontSize = 28.sp, modifier = Modifier.padding(6.dp).clickable { vm.addSticker(e) }) } }
+        Tool.FX -> {
+            var cat by remember { mutableStateOf("Semua") }
+            Column {
+                if (c == null || c.track != TrackType.VIDEO) Text(tr("Pilih klip video untuk menerapkan efek", "Select a video clip to apply effects"), color = JColors.Muted, fontSize = 12.sp)
+                LazyRow { items(listOf("Semua", "★") + FxCatalog.categories) { k -> JChip(k, k == cat) { cat = k } } }
+                LazyRow { items(FxCatalog.all.filter { cat == "Semua" || (cat == "★" && it.type in Prefs.favFx) || it.category == cat }) { f ->
+                    JChip((if (f.type in Prefs.favFx) "★ " else "") + tr(f.id, f.en), false) { vm.addFx(f.type) } } }
+                c?.effects?.forEach { fx ->
+                    val def = FxCatalog.all.firstOrNull { it.type == fx.type }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { PropSlider(vm, c, "fx:" + fx.id, def?.let { tr(it.id, it.en) } ?: fx.type, 0f..1f) }
+                        IconButton({ vm.removeFx(fx.id) }) { Icon(Icons.Filled.Close, null, tint = JColors.Muted) }
+                    }
+                }
+            }
+        }
+        Tool.FILTER -> if (c == null || c.track != TrackType.VIDEO) Text(tr("Pilih klip video", "Select a video clip"), color = JColors.Muted, fontSize = 12.sp) else Column {
+            LabeledSlider(tr("Kecerahan", "Brightness"), c.brightness, -1f..1f, { v -> vm.updateSel("br") { it.copy(brightness = v) } })
+            LabeledSlider(tr("Kontras", "Contrast"), c.contrast, -1f..1f, { v -> vm.updateSel("co") { it.copy(contrast = v) } })
+            LabeledSlider(tr("Saturasi", "Saturation"), c.saturation, -1f..1f, { v -> vm.updateSel("sa") { it.copy(saturation = v) } })
+            Row { JChip("Reset", false) { vm.updateSel { it.copy(brightness = 0f, contrast = 0f, saturation = 0f) } }
+                JChip("Cinematic", false) { vm.updateSel { it.copy(brightness = -.05f, contrast = .25f, saturation = -.1f) } }
+                JChip("Vivid", false) { vm.updateSel { it.copy(brightness = .05f, contrast = .15f, saturation = .5f) } }
+                JChip("B&W", false) { vm.updateSel { it.copy(saturation = -1f) } } }
+        }
+        Tool.KEY -> KeyframePanel(vm, c)
+        Tool.TRANS -> {
+            var type by remember { mutableStateOf("fade") }; var dur by remember { mutableFloatStateOf(.5f) }; var inten by remember { mutableFloatStateOf(1f) }
+            Column {
+                Text(tr("Transisi antara klip terpilih dan klip berikutnya", "Transition between selected clip and the next"), color = JColors.Muted, fontSize = 12.sp)
+                LazyRow { items(FxCatalog.transitions) { t -> JChip(t, t == type) { type = t } } }
+                LabeledSlider(tr("Durasi", "Duration"), dur, .1f..2f, { dur = it }) { "%.1fs".format(it) }
+                LabeledSlider(tr("Intensitas", "Intensity"), inten, .2f..1f, { inten = it })
+                Row { JChip(tr("Terapkan", "Apply"), true) { vm.setTransition(type, (dur * 1000).toLong(), inten) }; JChip(tr("Hapus", "Remove"), false) { vm.setTransition(null, 0, 0f) } }
+            }
+        }
+    }
+}
+
+private fun animText(vm: MainVM, c: Clip, kind: String) {
+    val d = minOf(c.durMs, 600L)
+    val kf: Map<String, List<Keyframe>> = when (kind) {
+        "pop" -> mapOf("scale" to listOf(Keyframe(0, .2f, Easing.EASE_OUT), Keyframe(d, 1.15f, Easing.EASE_IN_OUT), Keyframe(d + 150, 1f)))
+        "slide" -> mapOf("posX" to listOf(Keyframe(0, -1.2f, Easing.EASE_OUT), Keyframe(d, c.posX)))
+        else -> mapOf("opacity" to listOf(Keyframe(0, 0f), Keyframe(d, 1f, Easing.EASE_OUT)))
+    }
+    vm.update(c.id) { it.copy(keyframes = it.keyframes + kf) }
+}
+
+/** Slider properti yang sadar-keyframe (jika sudah ada keyframe, mengubah nilai = sisipkan keyframe di playhead). */
+@Composable
+private fun PropSlider(vm: MainVM, c: Clip, key: String, label: String, range: ClosedFloatingPointRange<Float>) {
+    val keyed = !c.keyframes[key].isNullOrEmpty()
+    LabeledSlider((if (keyed) "◆ " else "") + label, vm.current(c, key), range, { vm.setProp(c, key, it) })
+}
+
+@Composable
+private fun KeyframePanel(vm: MainVM, c: Clip?) {
+    if (c == null) { Text(tr("Pilih klip", "Select a clip"), color = JColors.Muted, fontSize = 12.sp); return }
+    val base = listOf("posX" to "Pos X", "posY" to "Pos Y", "scale" to tr("Skala", "Scale"), "rotation" to tr("Rotasi", "Rotation"), "opacity" to "Opacity")
+    val props = base + c.effects.map { "fx:" + it.id to (FxCatalog.all.firstOrNull { d -> d.type == it.type }?.en ?: it.type) }
+    var key by remember(c.id) { mutableStateOf("scale") }
+    var easing by remember { mutableStateOf(Easing.EASE_IN_OUT) }
+    var bz by remember { mutableStateOf(listOf(.25f, .1f, .25f, 1f)) }
+    val range = when { key == "scale" -> .1f..3f; key == "rotation" -> -180f..180f; key.startsWith("pos") -> -1f..1f; else -> 0f..1f }
+    Column {
+        LazyRow { items(props) { (k, l) -> JChip(l, k == key) { key = k } } }
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            SmallBtn(Icons.Filled.Diamond, tr("Tambah", "Add"), { vm.addKeyframe(c, key, easing, bz) })
+            SmallBtn(Icons.Filled.Delete, tr("Hapus", "Delete"), { vm.deleteKeyframe(c, key) })
+            SmallBtn(Icons.Filled.ContentCopy, tr("Salin", "Copy"), { vm.copyKeyframes(c, key) })
+            SmallBtn(Icons.Filled.ContentPaste, tr("Tempel", "Paste"), { vm.pasteKeyframes(c, key) })
+        }
+        LazyRow { items(Easing.values().toList()) { e -> JChip(e.name.lowercase().replace('_', ' '), e == easing) { easing = e; vm.setEasing(c, key, e, bz) } } }
+        if (easing == Easing.BEZIER) {
+            LabeledSlider("x1", bz[0], 0f..1f, { bz = bz.toMutableList().also { l -> l[0] = it }; vm.setEasing(c, key, easing, bz) })
+            LabeledSlider("y1", bz[1], -.5f..1.5f, { bz = bz.toMutableList().also { l -> l[1] = it }; vm.setEasing(c, key, easing, bz) })
+            LabeledSlider("x2", bz[2], 0f..1f, { bz = bz.toMutableList().also { l -> l[2] = it }; vm.setEasing(c, key, easing, bz) })
+            LabeledSlider("y2", bz[3], -.5f..1.5f, { bz = bz.toMutableList().also { l -> l[3] = it }; vm.setEasing(c, key, easing, bz) })
+        }
+        LabeledSlider(tr("Nilai", "Value"), vm.current(c, key), range, { vm.setProp(c, key, it) })
+        // Graph editor
+        val kfs = c.keyframes[key]
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(90.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF071230))) {
+            val dur = c.durMs.toFloat().coerceAtLeast(1f)
+            val path = Path()
+            val lo = range.start; val hi = range.endInclusive
+            for (i in 0..120) {
+                val t = (dur * i / 120).toLong()
+                val v = KeyframeEngine.value(kfs, t, vm.baseValue(c, key))
+                val xx = size.width * i / 120f; val yy = size.height * (1 - ((v - lo) / (hi - lo)).coerceIn(0f, 1f))
+                if (i == 0) path.moveTo(xx, yy) else path.lineTo(xx, yy)
+            }
+            drawPath(path, JColors.Cyan, style = Stroke(3f))
+            kfs?.forEach { k -> val xx = size.width * k.t / dur; val yy = size.height * (1 - ((k.v - lo) / (hi - lo)).coerceIn(0f, 1f))
+                drawCircle(Color.White, 7f, Offset(xx, yy)) }
+            val px = size.width * ((vm.playheadMs - c.startMs) / dur).coerceIn(0f, 1f)
+            drawLine(Color.White.copy(alpha = .6f), Offset(px, 0f), Offset(px, size.height), 2f)
+        }
+    }
+}
