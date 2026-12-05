@@ -3,6 +3,7 @@ package com.jayden.edit.media
 import android.content.Context
 import android.net.Uri
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -24,10 +25,25 @@ class Preview(private val ctx: Context) {
 
     /** Jam timeline (ms) yang dibaca thread GL agar keyframe/transisi akurat. Hanya ditulis dari thread UI. */
     @Volatile var clockMs: Long = 0L
+    private var fxFailed = false
+    /** Diisi UI untuk menampilkan pesan bila preview jatuh ke mode tanpa efek. */
+    var onFallback: (String) -> Unit = {}
 
     init {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = applyFx(player.currentMediaItemIndex)
+            override fun onPlayerError(error: PlaybackException) {
+                com.jayden.edit.data.CrashLog.record(error)
+                // Kemungkinan besar efek GL gagal: matikan efek preview lalu coba lagi agar tidak crash.
+                if (!fxFailed) {
+                    fxFailed = true; fxKey = null
+                    runCatching { player.setVideoEffects(emptyList()); player.prepare() }
+                    onFallback("Preview tanpa efek (efek gagal dirender di perangkat ini)")
+                }
+            }
+        })
+        audio.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) { com.jayden.edit.data.CrashLog.record(error) }
         })
     }
 
@@ -65,7 +81,7 @@ class Preview(private val ctx: Context) {
     private fun applyFx(i: Int) {
         val c = items.getOrNull(i) ?: return
         val key = c.copy(volume = 1f, muted = false, fadeInMs = 0, fadeOutMs = 0, beats = emptyList(), name = "", pitch = 1f)
-        if (key != fxKey) {
+        if (key != fxKey && !fxFailed) {
             fxKey = key
             player.setVideoEffects(ClipFx.build(c, export = false, clock = { clockMs }))
         }

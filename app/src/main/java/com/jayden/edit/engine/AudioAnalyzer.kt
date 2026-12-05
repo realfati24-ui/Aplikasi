@@ -17,6 +17,7 @@ object AudioAnalyzer {
 
     suspend fun analyze(ctx: Context, uri: Uri, maxMs: Long = 600_000): Result = withContext(Dispatchers.Default) {
         val ex = MediaExtractor()
+        var codecRef: MediaCodec? = null
         try {
             ex.setDataSource(ctx, uri, null)
             val idx = (0 until ex.trackCount).firstOrNull {
@@ -27,16 +28,18 @@ object AudioAnalyzer {
             val sr = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             val ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
+            codecRef = codec
             codec.configure(fmt, null, null, 0); codec.start()
             val info = MediaCodec.BufferInfo()
             val energies = ArrayList<Float>()
             val win = sr * ch * WIN_MS / 1000
             var acc = 0.0; var n = 0; var eos = false; var done = false
-            while (!done) {
+            var guard = 0
+            while (!done && guard++ < 400_000) {
                 if (!eos) {
                     val i = codec.dequeueInputBuffer(5000)
                     if (i >= 0) {
-                        val buf = codec.getInputBuffer(i)!!
+                        val buf = codec.getInputBuffer(i) ?: continue
                         val sz = ex.readSampleData(buf, 0)
                         if (sz < 0 || ex.sampleTime / 1000 > maxMs) {
                             codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); eos = true
@@ -45,7 +48,8 @@ object AudioAnalyzer {
                 }
                 val o = codec.dequeueOutputBuffer(info, 5000)
                 if (o >= 0) {
-                    val ob = codec.getOutputBuffer(o)!!
+                    val ob = codec.getOutputBuffer(o)
+                    if (ob == null) { codec.releaseOutputBuffer(o, false); continue }
                     ob.position(info.offset); ob.limit(info.offset + info.size)
                     val sb = ob.order(ByteOrder.nativeOrder()).asShortBuffer()
                     while (sb.hasRemaining()) {
@@ -57,7 +61,7 @@ object AudioAnalyzer {
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) done = true
                 }
             }
-            codec.stop(); codec.release()
+            codec.stop(); codec.release(); codecRef = null
 
             val beats = ArrayList<Long>()
             val r = 20; var last = -1000L
@@ -76,6 +80,9 @@ object AudioAnalyzer {
             Result(wave, beats)
         } catch (e: Exception) {
             Result(emptyList(), emptyList())
-        } finally { ex.release() }
+        } finally {
+            runCatching { codecRef?.release() }
+            ex.release()
+        }
     }
 }

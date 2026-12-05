@@ -40,7 +40,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     private var lastTime = 0L
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(SafeHandler) {
             while (true) { delay(Prefs.autosaveSec * 1000L); if (dirty) save() }
         }
     }
@@ -49,23 +49,25 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     val selected: Clip? get() = project?.let { TimelineOps.find(it, selectedId) }
 
     // ---------- akun ----------
-    fun loginGoogle(activity: Activity) = viewModelScope.launch {
+    fun loginGoogle(activity: Activity) = viewModelScope.launch(SafeHandler) {
         Auth.google(activity)?.let { say(it) } ?: say(tr("Login Google berhasil", "Google sign-in successful"))
     }
     fun loginTikTok(ctx: Context) { Auth.startTikTok(ctx)?.let { say(it) } }
-    fun onTikTokCallback(u: Uri) = viewModelScope.launch {
+    fun onTikTokCallback(u: Uri) = viewModelScope.launch(SafeHandler) {
         Auth.finishTikTok(u)?.let { say(it) } ?: say(tr("Login TikTok berhasil", "TikTok sign-in successful"))
     }
-    fun logout(ctx: Context) = viewModelScope.launch { Auth.signOut(ctx); say(tr("Anda telah keluar", "Signed out")) }
+    fun logout(ctx: Context) = viewModelScope.launch(SafeHandler) { Auth.signOut(ctx); say(tr("Anda telah keluar", "Signed out")) }
 
     // ---------- project lifecycle ----------
-    fun open(id: String, onReady: () -> Unit = {}) = viewModelScope.launch {
-        project = repo.load(id); undo.clear(); redo.clear(); updUndo(); selectedId = null; playheadMs = 0; dirty = false
+    fun open(id: String, onReady: () -> Unit = {}) = viewModelScope.launch(SafeHandler) {
+        val loaded = repo.load(id)
+        if (loaded == null) { say(tr("Project rusak / tidak ditemukan", "Project is corrupt or missing")); return@launch }
+        project = loaded; undo.clear(); redo.clear(); updUndo(); selectedId = null; playheadMs = 0; dirty = false
         project?.let { p -> TimelineOps.clips(p, TrackType.AUDIO).forEach { analyze(it) } }
         onReady()
     }
 
-    fun create(uris: List<Uri>, template: Template? = null, onReady: (String) -> Unit) = viewModelScope.launch {
+    fun create(uris: List<Uri>, template: Template? = null, onReady: (String) -> Unit) = viewModelScope.launch(SafeHandler) {
         val clips = withContext(Dispatchers.IO) { uris.map { MediaUtil.toClip(app, it) } }
         val n = projects.value.size + 1
         val name = template?.let { tr(it.id, it.en) + " $n" } ?: "Project %03d".format(n)
@@ -84,8 +86,8 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     suspend fun save() {
         project?.let { repo.save(it); dirty = false }
     }
-    fun saveQuiet() { if (project != null) viewModelScope.launch { save() } }
-    fun saveNow() = viewModelScope.launch { save(); say(tr("Project disimpan", "Project saved")) }
+    fun saveQuiet() { if (project != null) viewModelScope.launch(SafeHandler) { save() } }
+    fun saveNow() = viewModelScope.launch(SafeHandler) { save(); say(tr("Project disimpan", "Project saved")) }
 
     // ---------- edit core ----------
     fun commit(key: String? = null, f: (Project) -> Project) {
@@ -104,7 +106,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     fun update(id: String, key: String? = null, f: (Clip) -> Clip) = commit(key) { TimelineOps.update(it, id, f) }
     fun updateSel(key: String? = null, f: (Clip) -> Clip) { selectedId?.let { update(it, key, f) } }
 
-    fun addMedia(uris: List<Uri>) = viewModelScope.launch {
+    fun addMedia(uris: List<Uri>) = viewModelScope.launch(SafeHandler) {
         val clips = withContext(Dispatchers.IO) { uris.map { MediaUtil.toClip(app, it) } }
         clips.forEach { c0 ->
             val c = if (c0.track == TrackType.AUDIO) c0.copy(startMs = playheadMs) else c0
@@ -114,7 +116,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     }
 
     /** Hitung waveform + beat; hasil beat disimpan ke klip tanpa masuk riwayat undo. */
-    fun analyze(c: Clip) = viewModelScope.launch {
+    fun analyze(c: Clip) = viewModelScope.launch(SafeHandler) {
         val cached = beatCache[c.uri]
         val beats: List<Long> = if (cached != null && waves.containsKey(c.uri)) cached else {
             val r = AudioAnalyzer.analyze(app, Uri.parse(c.uri))
@@ -171,7 +173,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     }
 
     /** Gambar sebagai layer overlay (PiP gambar) di atas video. */
-    fun addOverlayImages(uris: List<Uri>) = viewModelScope.launch {
+    fun addOverlayImages(uris: List<Uri>) = viewModelScope.launch(SafeHandler) {
         val clips = withContext(Dispatchers.IO) { uris.map { MediaUtil.toClip(app, it) } }
         var skipped = false
         clips.forEach { c0 ->
@@ -221,7 +223,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         if (c.track != TrackType.VIDEO || c.isImage) { say(tr("Pilih klip video", "Select a video clip")); return }
         if (insideSelected() == null) return
         val at = playheadMs
-        viewModelScope.launch {
+        viewModelScope.launch(SafeHandler) {
             val srcMs = c.srcInMs + ((at - c.startMs) * c.speed).toLong()
             val uri = withContext(Dispatchers.IO) { MediaUtil.extractFrame(app, c.uri, srcMs) }
             if (uri == null) { say("Gagal / Failed"); return@launch }

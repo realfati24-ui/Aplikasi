@@ -26,7 +26,7 @@ object MediaUtil {
         val name = displayName(ctx, uri)
         if (type.startsWith("image/")) {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) }
+            runCatching { ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) } }
             return Info(true, false, 3000, o.outWidth, o.outHeight, name)
         }
         val mr = MediaMetadataRetriever()
@@ -121,7 +121,7 @@ object ThumbCache {
                         ?.let { Bitmap.createScaledBitmap(it, 320, (320f * it.height / it.width).toInt().coerceAtLeast(1), true) }
                 } finally { mr.release() }
             }
-        } catch (e: Exception) { null }
+        } catch (e: Throwable) { null }
         b?.also { cache.put(key, it) }
     }
 }

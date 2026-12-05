@@ -18,6 +18,23 @@ filter, transisi, potong di beat, undo/redo, autosave + simpan saat keluar. Asse
 Beranda: cari, duplikat, rename, hapus (konfirmasi), backup `.jedit` (pilih lokasi), impor. Inbox mencatat hasil ekspor.
 Ekspor: MP4 H.264/H.265, watermark, notifikasi selesai, simpan ke Galeri, putar/bagikan.
 
+## Pengaman crash (v3.5)
+- Exception di coroutine/efek/preview/ekspor ditangkap (toast "⚠ …") sehingga aplikasi tetap berjalan; error dicatat di `errors.txt`.
+- Bila ada crash fatal, saat dibuka lagi muncul dialog **laporan** yang bisa disalin -> kirim ke pengembang.
+- Bug nyata yang diperbaiki: trim klip pendek (batas `coerceIn` terbalik), template `first{}`, lebar timeline > batas Compose saat
+  zoom besar, project rusak saat dibuka, kegagalan shader/efek di preview (otomatis fallback tanpa efek), kegagalan `Transformer.start`,
+  loop tak berujung di analisis audio, NaN pada slider.
+- Tidak ada jaminan 100% bebas crash tanpa pengujian di perangkat nyata; laporan crash dibuat untuk mempercepat perbaikan.
+
+## Efek bergambar (v3.4)
+- **50 efek** dalam 7 kategori (Blur, Cahaya, Glitch, Distorsi, Warna, Stilisasi, Retro) + **10 transisi**, semuanya punya
+  gambar pratinjau (`res/drawable-nodpi/fx_*.webp`, `tr_*.webp`). Efek baru: bokeh, tilt-shift, duotone, posterize, halftone, VHS,
+  light leak, kaleidoskop, fisheye, pusaran, riak, emboss, kartun, neon, termal, geser hue, film pudar, ubin, scanline,
+  film tua, mimpi, bar sinema, strobo, vibrance, denyut, cermin vertikal.
+- Pratinjau dibuat dari adegan contoh oleh `tools/gen_fx_thumbs.py` (padanan numpy dari shader); jalankan ulang bila menambah efek.
+  Gambar adalah perkiraan; hasil nyata bergantung isi video dan intensitas.
+- Ikon: tombol tool berwarna, chip kategori berikon, ikon aplikasi baru.
+
 ## Layer & animasi ala editor motion (v3.3)
 - **Layer baru**: Shape (kotak/lingkaran/segitiga/bintang, warna, ukuran, sudut) dan Gambar overlay (PiP gambar), tab **Layer**.
   Keduanya punya posisi/skala/rotasi/opacity + keyframe, dan ikut diekspor (urutan z: overlay -> shape -> teks).

@@ -58,7 +58,7 @@ class ProjectRepository(private val ctx: Context) {
             first?.uri, first?.isImage ?: false, TimelineOps.totalMs(np)))
     }
 
-    suspend fun load(id: String): Project? = dao.get(id)?.let { TimelineOps.normalize(AppJson.decodeFromString<Project>(it.json)) }
+    suspend fun load(id: String): Project? = dao.get(id)?.let { e -> runCatching { TimelineOps.normalize(AppJson.decodeFromString<Project>(e.json)) }.getOrNull() }
 
     suspend fun duplicate(id: String) {
         val p = load(id) ?: return

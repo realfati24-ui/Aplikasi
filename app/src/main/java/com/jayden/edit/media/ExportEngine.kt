@@ -74,6 +74,11 @@ class ExportEngine(private val ctx: Context) {
 
     /** Wajib dipanggil dari main thread. */
     fun start(p: Project, s: Settings, onProgress: (Int) -> Unit, onDone: (File?, String?) -> Unit) {
+        try { startInternal(p, s, onProgress, onDone) }
+        catch (e: Throwable) { running = false; outFile?.delete(); com.jayden.edit.data.CrashLog.record(e); onDone(null, e.message ?: e.javaClass.simpleName) }
+    }
+
+    private fun startInternal(p: Project, s: Settings, onProgress: (Int) -> Unit, onDone: (File?, String?) -> Unit) {
         val main = TimelineOps.main(p)
         if (main.isEmpty()) { onDone(null, "Timeline kosong / Empty timeline"); return }
         val videoTotal = main.sumOf { it.durMs }

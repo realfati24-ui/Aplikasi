@@ -1,5 +1,22 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#050A1A" android:pathData="M0,0h108v108h-108z"/>
-    <path android:fillColor="#2D7BFF" android:pathData="M38,28 L82,54 L38,80 Z"/>
-    <path android:fillColor="#E6F0FF" android:pathData="M46,40 L68,54 L46,68 Z"/>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="0" android:startY="0" android:endX="108" android:endY="108" android:type="linear">
+                <item android:offset="0" android:color="#FF0B1B4D"/>
+                <item android:offset="0.55" android:color="#FF2D7BFF"/>
+                <item android:offset="1" android:color="#FF22D3EE"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- bingkai film -->
+    <path android:fillColor="#26FFFFFF" android:strokeColor="#FFFFFFFF" android:strokeWidth="3"
+        android:pathData="M32,36h44a6,6 0 0 1 6,6v24a6,6 0 0 1 -6,6h-44a6,6 0 0 1 -6,-6v-24a6,6 0 0 1 6,-6z"/>
+    <!-- lubang film -->
+    <path android:fillColor="#CCFFFFFF" android:pathData="M29,41h4v4h-4z M29,52h4v4h-4z M29,63h4v4h-4z M75,41h4v4h-4z M75,52h4v4h-4z M75,63h4v4h-4z"/>
+    <!-- tombol play -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M48,43 L66,54 L48,65 Z"/>
+    <!-- kilau -->
+    <path android:fillColor="#FFFBBF24" android:pathData="M84,20 L86.4,26.6 L93,29 L86.4,31.4 L84,38 L81.6,31.4 L75,29 L81.6,26.6 Z"/>
 </vector>

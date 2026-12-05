@@ -83,8 +83,9 @@ object TimelineOps {
 
     /** Trim sisi kiri dengan delta ms (timeline). */
     fun trimStart(p: Project, id: String, delta: Long): Project = update(p, id) { c ->
-        val maxD = c.durMs - 100
-        val d = delta.coerceIn(-(c.srcInMs / c.speed).toLong(), maxD)
+        val minD = -(c.srcInMs / c.speed).toLong()
+        val maxD = maxOf(minD, c.durMs - 100)
+        val d = delta.coerceIn(minD, maxD)
         c.copy(srcInMs = c.srcInMs + (d * c.speed).toLong(), startMs = if (c.track == TrackType.VIDEO) c.startMs else c.startMs + d)
     }
 

@@ -41,7 +41,7 @@ object Templates {
                     if (at >= cl.endMs - 200) break
                     val before = TimelineOps.main(p).map { it.id }.toSet()
                     p = TimelineOps.split(p, cur, at)
-                    cur = TimelineOps.main(p).map { it.id }.first { it !in before }
+                    cur = TimelineOps.main(p).map { it.id }.firstOrNull { it !in before } ?: break
                     at += t.chopMs
                 }
             }

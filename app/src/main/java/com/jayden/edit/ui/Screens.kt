@@ -102,7 +102,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
         Row { repeat(pages.size) { Box(Modifier.padding(3.dp).size(if (it == st.currentPage) 18.dp else 8.dp, 8.dp).clip(CircleShape).background(if (it == st.currentPage) JColors.Cyan else JColors.Panel)) } }
         Spacer(Modifier.height(16.dp))
         GradientButton(if (st.currentPage == pages.lastIndex) tr("Mulai Sekarang", "Get Started") else tr("Lanjut", "Next"), {
-            if (st.currentPage == pages.lastIndex) onDone() else scope.launch { st.animateScrollToPage(st.currentPage + 1) }
+            if (st.currentPage == pages.lastIndex) onDone() else scope.launch(SafeHandler) { st.animateScrollToPage(st.currentPage + 1) }
         }, Modifier.fillMaxWidth())
     }
 }
@@ -168,7 +168,7 @@ fun HomeTab(vm: MainVM, createNew: (Template?) -> Unit, openEditor: (String) -> 
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
-        if (u != null) scope.launch {
+        if (u != null) scope.launch(SafeHandler) {
             val json = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(u)?.bufferedReader()?.readText() }.getOrNull() }
             val ok = json?.let { vm.repo.importJson(it) } ?: false
             vm.say(if (ok) tr("Project diimpor", "Project imported") else tr("File tidak valid", "Invalid file"))
@@ -178,7 +178,7 @@ fun HomeTab(vm: MainVM, createNew: (Template?) -> Unit, openEditor: (String) -> 
     var deleteFor by remember { mutableStateOf<ProjectEntity?>(null) }
     val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { u ->
         val e = backupFor; backupFor = null
-        if (u != null && e != null) scope.launch(Dispatchers.IO) {
+        if (u != null && e != null) scope.launch(Dispatchers.IO + SafeHandler) {
             val ok = runCatching { ctx.contentResolver.openOutputStream(u)?.use { it.write(e.json.toByteArray()) } != null }.getOrDefault(false)
             vm.say(if (ok) tr("Backup tersimpan", "Backup saved") else tr("Gagal menyimpan backup", "Backup failed"))
         }
@@ -234,7 +234,7 @@ fun HomeTab(vm: MainVM, createNew: (Template?) -> Unit, openEditor: (String) -> 
                     IconButton({ menuFor = p.id }) { Icon(Icons.Filled.MoreVert, null, tint = JColors.Text) }
                     DropdownMenu(menuFor == p.id, { menuFor = null }) {
                         DropdownMenuItem({ Text(tr("Ganti nama", "Rename")) }, { renameFor = p; menuFor = null })
-                        DropdownMenuItem({ Text(tr("Duplikat", "Duplicate")) }, { scope.launch { vm.repo.duplicate(p.id) }; menuFor = null })
+                        DropdownMenuItem({ Text(tr("Duplikat", "Duplicate")) }, { scope.launch(SafeHandler) { vm.repo.duplicate(p.id) }; menuFor = null })
                         DropdownMenuItem({ Text(tr("Backup (.jedit)", "Backup (.jedit)")) }, {
                             backupFor = p; menuFor = null
                             backupPicker.launch(p.name.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".jedit") })
@@ -247,14 +247,14 @@ fun HomeTab(vm: MainVM, createNew: (Template?) -> Unit, openEditor: (String) -> 
     deleteFor?.let { p ->
         AlertDialog(onDismissRequest = { deleteFor = null }, title = { Text(tr("Hapus project?", "Delete project?")) },
             text = { Text(p.name) },
-            confirmButton = { TextButton({ scope.launch { vm.repo.delete(p.id) }; deleteFor = null }) { Text(tr("Hapus", "Delete")) } },
+            confirmButton = { TextButton({ scope.launch(SafeHandler) { vm.repo.delete(p.id) }; deleteFor = null }) { Text(tr("Hapus", "Delete")) } },
             dismissButton = { TextButton({ deleteFor = null }) { Text(tr("Batal", "Cancel")) } })
     }
     renameFor?.let { p ->
         var n by remember { mutableStateOf(p.name) }
         AlertDialog(onDismissRequest = { renameFor = null }, title = { Text(tr("Ganti nama", "Rename")) },
             text = { OutlinedTextField(n, { n = it }, singleLine = true) },
-            confirmButton = { TextButton({ scope.launch { vm.repo.rename(p.id, n) }; renameFor = null }) { Text("OK") } })
+            confirmButton = { TextButton({ scope.launch(SafeHandler) { vm.repo.rename(p.id, n) }; renameFor = null }) { Text("OK") } })
     }
 }
 
@@ -319,7 +319,7 @@ fun ProfileTab(vm: MainVM, go: (String) -> Unit) {
             Column(Modifier.weight(1f)) {
                 val loggedIn = Prefs.accProvider.isNotEmpty()
                 Text(if (loggedIn) Prefs.accName else "Jayden Edit", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
-                Text(if (loggedIn) (if (Prefs.accProvider == "google") "Google • " else "TikTok • ") + Prefs.accEmail else "v3.3.0", color = JColors.Muted, fontSize = 12.sp, maxLines = 1)
+                Text(if (loggedIn) (if (Prefs.accProvider == "google") "Google • " else "TikTok • ") + Prefs.accEmail else "v3.5.0", color = JColors.Muted, fontSize = 12.sp, maxLines = 1)
             }
             if (Prefs.premium) Icon(Icons.Filled.WorkspacePremium, null, tint = JColors.Gold)
         }
@@ -357,24 +357,25 @@ fun LoginScreen(vm: MainVM, onDone: () -> Unit) {
 @Composable
 fun EffectsCatalogScreen(onBack: () -> Unit) {
     var cat by remember { mutableStateOf("Semua") }
-    val list = FxCatalog.all.filter { cat == "Semua" || it.category == cat }
+    val list = FxCatalog.all.filter { cat == "Semua" || (cat == "★" && it.type in Prefs.favFx) || it.category == cat }
     Column(Modifier.screenBg().statusBarsPadding().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White) }
             Text(tr("Efek", "Effects"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            Text("${FxCatalog.all.size} " + tr("efek", "effects") + " • ${FxCatalog.transitions.size} " + tr("transisi", "transitions"), color = JColors.Muted, fontSize = 12.sp)
         }
-        Text(tr("Buka project, pilih klip video, lalu ke tab Efek untuk menerapkan & men-keyframe.", "Open a project, select a video clip, then use the Effects tab to apply & keyframe."), color = JColors.Muted, fontSize = 12.sp)
-        LazyRow(Modifier.padding(vertical = 8.dp)) { items(listOf("Semua") + FxCatalog.categories) { c -> JChip(c, c == cat) { cat = c } } }
-        LazyVerticalGrid(GridCells.Fixed(3), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(tr("Buka project, pilih klip video, lalu ke tab Efek untuk menerapkan & men-keyframe. Ketuk bintang untuk favorit.", "Open a project, select a video clip, then use the Effects tab to apply & keyframe. Tap the star to favorite."), color = JColors.Muted, fontSize = 12.sp)
+        LazyRow(Modifier.padding(vertical = 8.dp)) { items(listOf("Semua", "★") + FxCatalog.categories) { c -> IconChip(catIcon(c), c, c == cat) { cat = c } } }
+        LazyVerticalGrid(GridCells.Fixed(3), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(list) { f ->
                 val fav = f.type in Prefs.favFx
-                Column(Modifier.glass(14).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Filled.AutoAwesome, null, tint = JColors.Cyan, modifier = Modifier.size(32.dp))
-                    Text(tr(f.id, f.en), color = Color.White, fontSize = 11.sp, textAlign = TextAlign.Center, maxLines = 2)
-                    IconButton({ Prefs.favFx = if (fav) Prefs.favFx - f.type else Prefs.favFx + f.type; Prefs.save() }) {
-                        Icon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, null, tint = JColors.Cyan) }
-                }
+                FxCard("fx", f.type, tr(f.id, f.en), false, fav, { Prefs.favFx = if (fav) Prefs.favFx - f.type else Prefs.favFx + f.type; Prefs.save() }, size = 100) { }
             }
+            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(3) }) {
+                Text(tr("Transisi", "Transitions"), color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            }
+            items(FxCatalog.transitions) { t -> FxCard("tr", t, t.replaceFirstChar { ch -> ch.uppercase() }, false, size = 100) { } }
         }
     }
 }
@@ -530,11 +531,11 @@ fun ExportScreen(vm: MainVM, onBack: () -> Unit, openPremium: () -> Unit) {
     }
 
     fun doExport() {
-        scope.launch { vm.save() }
+        scope.launch(SafeHandler) { vm.save() }
         busy = true; err = null; result = null; progress = 0
         engine.start(p, s, { progress = it }) { file, e ->
             if (file == null) { busy = false; err = e ?: "Export error"; return@start }
-            scope.launch {
+            scope.launch(SafeHandler) {
                 val name = p.name.replace(" ", "_") + "_" + System.currentTimeMillis() / 1000
                 val uri = withContext(Dispatchers.IO) { runCatching { MediaUtil.saveToGallery(ctx, file, name) }.getOrNull().also { file.delete() } }
                 busy = false

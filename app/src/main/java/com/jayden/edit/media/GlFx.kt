@@ -18,7 +18,9 @@ import androidx.media3.effect.GlShaderProgram
  * 9 chromatic aberration, 10 shake, 11 glow, 12 zoom blur, 13 dip-to-black, 14 flash, 15 zoom, 16 spin,
  * 17 slide, 18 wipe, 19 opacity, 20 transform (posisi/skala/rotasi/flip, sadar-aspek),
  * 21 motion blur, 22 lens flare, 23 partikel, 24 sepia, 25 negatif, 26 cermin, 27 hitam-putih,
- * 28 sketsa, 29 bayangan.
+ * 28 sketsa, 29 bayangan, 30-55 efek tambahan (bokeh, tilt-shift, duotone, posterize, halftone, VHS, light leak,
+ * kaleidoscope, fisheye, swirl, ripple, emboss, cartoon, neon, thermal, hue, fade film, tile, scanlines, old film,
+ * dream, cinema bars, strobe, vibrance, pulse, mirror vertikal).
  *
  * Semua callback menerima waktu RELATIF KLIP (ms):
  *  - preview : dari [clipClockMs] (jam timeline yang diset thread UI, dikurangi awal klip)
@@ -231,6 +233,135 @@ void main() {
   } else if (uMode == 29) {
     float s = 1.0 - smoothstep(0.0, 0.7, uv.y);
     c.rgb *= 1.0 - s * a * 0.85;
+  } else if (uMode == 30) {
+    vec2 p = a * 14.0 / uSize;
+    vec3 s = c.rgb;
+    for (int i = 0; i < 12; i++) {
+      float an = float(i) * 0.5236;
+      vec2 d = vec2(cos(an), sin(an));
+      s += T(uv + d * p).rgb;
+      s += T(uv + d * p * 0.5).rgb;
+    }
+    c.rgb = clamp(s / 25.0 * (1.0 + 0.25 * a), 0.0, 1.0);
+  } else if (uMode == 31) {
+    float k = smoothstep(0.12, 0.45, abs(uv.y - 0.5)) * a;
+    vec2 r = k * 6.0 / uSize;
+    vec3 s = vec3(0.0);
+    for (int i = -3; i <= 3; i++) {
+      for (int j = -3; j <= 3; j++) {
+        s += T(uv + vec2(float(i), float(j)) * r).rgb;
+      }
+    }
+    s /= 49.0;
+    c.rgb = clamp(mix(vec3(lum(s)), s, 1.3), 0.0, 1.0);
+  } else if (uMode == 32) {
+    float l = lum(c.rgb);
+    c.rgb = mix(c.rgb, mix(vec3(0.10, 0.05, 0.35), vec3(1.0, 0.45, 0.65), l), a);
+  } else if (uMode == 33) {
+    float n = mix(32.0, 3.0, a);
+    c.rgb = floor(c.rgb * n + 0.5) / n;
+  } else if (uMode == 34) {
+    vec2 g = uv * vec2(uSize.x / uSize.y, 1.0) * 60.0;
+    vec2 f = fract(g) - 0.5;
+    float r = sqrt(lum(c.rgb)) * 0.7;
+    float dt = 1.0 - smoothstep(r - 0.1, r + 0.1, length(f));
+    c.rgb = mix(c.rgb, c.rgb * dt, a);
+  } else if (uMode == 35) {
+    float wob = sin(uv.y * 40.0 + uTime * 8.0) * 0.002 * a + (rnd(vec2(floor(uv.y * 120.0), floor(uTime * 12.0))) - 0.5) * 0.01 * a;
+    vec2 u2 = vec2(uv.x + wob, uv.y);
+    c.r = T(u2 + vec2(0.004 * a, 0.0)).r; c.g = T(u2).g; c.b = T(u2 - vec2(0.004 * a, 0.0)).b;
+    c.rgb *= 0.9 + 0.1 * sin(uv.y * uSize.y * 1.5);
+    c.rgb += (rnd(uv * uSize + uTime) - 0.5) * 0.12 * a;
+  } else if (uMode == 36) {
+    float g = exp(-length(uv - vec2(0.9 + 0.1 * sin(uTime), 0.8)) * 3.0);
+    vec3 leak = mix(vec3(1.0, 0.35, 0.1), vec3(1.0, 0.8, 0.3), uv.y);
+    c.rgb += leak * g * a * 1.6 * (0.8 + 0.2 * sin(uTime * 2.0));
+  } else if (uMode == 37) {
+    vec2 p = uv - 0.5;
+    float r = length(p);
+    float an = atan(p.y, p.x);
+    float seg = 6.2831853 / 6.0;
+    an = abs(mod(an, seg) - seg * 0.5);
+    c = mix(c, T(vec2(cos(an), sin(an)) * r + 0.5), clamp(a * 3.0, 0.0, 1.0));
+  } else if (uMode == 38) {
+    vec2 p = uv - 0.5;
+    float f = 1.0 - a * 1.2 * (1.0 - smoothstep(0.0, 0.7, length(p)));
+    c = T(p * f + 0.5);
+  } else if (uMode == 39) {
+    vec2 p = uv - 0.5;
+    float an = a * 6.0 * (1.0 - smoothstep(0.0, 0.6, length(p)));
+    float cs = cos(an); float sn = sin(an);
+    c = T(vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs) + 0.5);
+  } else if (uMode == 40) {
+    vec2 p = uv - 0.5;
+    float r = length(p) + 0.0001;
+    float w = sin(r * 40.0 - uTime * 6.0) * a * 0.015;
+    c = T(uv + p / r * w);
+  } else if (uMode == 41) {
+    vec2 p = 1.0 / uSize;
+    vec3 e = T(uv + p).rgb - T(uv - p).rgb;
+    c.rgb = mix(c.rgb, vec3(0.5 + lum(e) * 2.0), a);
+  } else if (uMode == 42 || uMode == 43) {
+    vec2 p = 1.0 / uSize;
+    float e = abs(lum(T(uv + vec2(p.x, 0.0)).rgb) - lum(T(uv - vec2(p.x, 0.0)).rgb))
+            + abs(lum(T(uv + vec2(0.0, p.y)).rgb) - lum(T(uv - vec2(0.0, p.y)).rgb));
+    if (uMode == 42) {
+      vec3 q = floor(c.rgb * 6.0 + 0.5) / 6.0 * (1.0 - clamp(e * 5.0, 0.0, 1.0) * 0.9);
+      c.rgb = mix(c.rgb, q, a);
+    } else {
+      c.rgb = clamp(mix(c.rgb, c.rgb * 0.25 + clamp(e * 8.0, 0.0, 1.0) * vec3(0.1, 0.9, 1.0), a), 0.0, 1.0);
+    }
+  } else if (uMode == 44) {
+    float l = lum(c.rgb);
+    vec3 t = vec3(clamp(l * 2.0 - 0.6, 0.0, 1.0), clamp(1.0 - abs(l * 2.0 - 1.0), 0.0, 1.0), clamp(1.0 - l * 2.0, 0.0, 1.0));
+    c.rgb = mix(c.rgb, t, a);
+  } else if (uMode == 45) {
+    float an = a * 6.2831853;
+    float y = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+    float ii = dot(c.rgb, vec3(0.596, -0.274, -0.322));
+    float qq = dot(c.rgb, vec3(0.211, -0.523, 0.312));
+    float i2 = ii * cos(an) - qq * sin(an);
+    float q2 = ii * sin(an) + qq * cos(an);
+    c.rgb = clamp(vec3(y + 0.956 * i2 + 0.621 * q2, y - 0.272 * i2 - 0.647 * q2, y - 1.106 * i2 + 1.703 * q2), 0.0, 1.0);
+  } else if (uMode == 46) {
+    vec3 f = mix(c.rgb, c.rgb * 0.85 + 0.12, a);
+    c.rgb = mix(f, vec3(lum(f)), a * 0.25);
+  } else if (uMode == 47) {
+    float n = floor(1.0 + a * 3.0 + 0.5);
+    c = T(fract(uv * n));
+  } else if (uMode == 48) {
+    c.rgb *= 1.0 - a * 0.5 * step(0.5, fract(uv.y * 120.0));
+  } else if (uMode == 49) {
+    float l = lum(c.rgb);
+    vec3 s = vec3(l * 1.07, l * 0.74, l * 0.43);
+    s *= 1.0 - smoothstep(0.3, 0.9, distance(uv, vec2(0.5))) * 0.8;
+    s += (rnd(uv * uSize + uTime) - 0.5) * 0.15;
+    s *= 0.93 + 0.07 * sin(uTime * 40.0);
+    s += step(0.998, rnd(vec2(floor(uv.x * 300.0), floor(uTime * 12.0)))) * 0.4;
+    c.rgb = mix(c.rgb, s, a);
+  } else if (uMode == 50) {
+    vec3 s = vec3(0.0);
+    for (int i = -1; i <= 1; i++) {
+      for (int j = -1; j <= 1; j++) {
+        s += T(uv + vec2(float(i), float(j)) * a * 6.0 / uSize).rgb;
+      }
+    }
+    vec3 b = s / 9.0;
+    c.rgb = clamp(1.0 - (1.0 - c.rgb) * (1.0 - b * a * 0.8) + vec3(0.05, 0.02, 0.08) * a, 0.0, 1.0);
+  } else if (uMode == 51) {
+    float h = a * 0.12;
+    if (uv.y < h || uv.y > 1.0 - h) { c.rgb = vec3(0.0); }
+  } else if (uMode == 52) {
+    c.rgb += step(0.85, fract(uTime * 5.0)) * a * 0.8;
+  } else if (uMode == 53) {
+    c.rgb = clamp(mix(vec3(lum(c.rgb)), c.rgb, 1.0 + a * 1.5), 0.0, 1.0);
+  } else if (uMode == 54) {
+    float sc = 1.0 + a * 0.15 * abs(sin(uTime * 6.0));
+    c = T((uv - 0.5) / sc + 0.5);
+  } else if (uMode == 55) {
+    vec2 u2 = uv;
+    if (u2.y > 0.5) { u2.y = 1.0 - u2.y; }
+    c = mix(c, T(u2), clamp(a * 4.0, 0.0, 1.0));
   }
   gl_FragColor = vec4(c.rgb, 1.0);
 }"""

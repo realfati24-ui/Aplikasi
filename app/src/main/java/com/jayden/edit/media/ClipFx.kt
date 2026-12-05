@@ -14,23 +14,42 @@ import com.jayden.edit.model.Transition
 data class FxDef(val type: String, val id: String, val en: String, val category: String)
 
 object FxCatalog {
-    val categories = listOf("Blur", "Glow", "Glitch", "Distorsi", "Warna", "Stilisasi")
+    val categories = listOf("Blur", "Cahaya", "Glitch", "Distorsi", "Warna", "Stilisasi", "Retro")
     val all = listOf(
+        // Blur
         FxDef("blur", "Blur", "Blur", "Blur"), FxDef("zoom_blur", "Zoom Blur", "Zoom Blur", "Blur"),
-        FxDef("motion_blur", "Motion Blur", "Motion Blur", "Blur"),
-        FxDef("glow", "Glow", "Glow", "Glow"), FxDef("lens_flare", "Lens Flare", "Lens Flare", "Glow"),
-        FxDef("particles", "Partikel", "Particles", "Glow"),
-        FxDef("shake", "Getar", "Shake", "Glitch"),
-        FxDef("rgb_split", "RGB Split", "RGB Split", "Glitch"), FxDef("chromatic", "Chromatic Aberration", "Chromatic Aberration", "Glitch"),
-        FxDef("glitch", "Glitch", "Glitch", "Glitch"), FxDef("wave", "Wave Warp", "Wave Warp", "Distorsi"),
-        FxDef("mirror", "Cermin", "Mirror", "Distorsi"),
-        FxDef("exposure", "Exposure", "Exposure", "Warna"), FxDef("color", "Koreksi Warna (Kontras)", "Color Correction (Contrast)", "Warna"),
-        FxDef("sharpen", "Sharpen", "Sharpen", "Warna"), FxDef("sepia", "Sepia", "Sepia", "Warna"),
-        FxDef("bw", "Hitam Putih", "Black & White", "Warna"), FxDef("invert", "Negatif", "Invert", "Warna"),
-        FxDef("pixelate", "Pixelate", "Pixelate", "Stilisasi"),
-        FxDef("mosaic", "Mosaik", "Mosaic", "Stilisasi"), FxDef("vignette", "Vignette", "Vignette", "Stilisasi"),
-        FxDef("noise", "Noise", "Noise", "Stilisasi"), FxDef("shadow", "Bayangan", "Shadow", "Stilisasi"),
-        FxDef("edge", "Sketsa", "Sketch", "Stilisasi")
+        FxDef("motion_blur", "Motion Blur", "Motion Blur", "Blur"), FxDef("bokeh", "Bokeh", "Bokeh", "Blur"),
+        FxDef("tilt_shift", "Tilt Shift", "Tilt Shift", "Blur"),
+        // Cahaya
+        FxDef("glow", "Glow", "Glow", "Cahaya"), FxDef("lens_flare", "Lens Flare", "Lens Flare", "Cahaya"),
+        FxDef("light_leak", "Light Leak", "Light Leak", "Cahaya"), FxDef("dream", "Mimpi", "Dream", "Cahaya"),
+        FxDef("particles", "Partikel", "Particles", "Cahaya"), FxDef("strobe", "Strobo", "Strobe", "Cahaya"),
+        // Glitch
+        FxDef("glitch", "Glitch", "Glitch", "Glitch"), FxDef("rgb_split", "RGB Split", "RGB Split", "Glitch"),
+        FxDef("chromatic", "Chromatic Aberration", "Chromatic Aberration", "Glitch"), FxDef("shake", "Getar", "Shake", "Glitch"),
+        FxDef("pulse", "Denyut", "Pulse", "Glitch"),
+        // Distorsi
+        FxDef("wave", "Wave Warp", "Wave Warp", "Distorsi"), FxDef("ripple", "Riak", "Ripple", "Distorsi"),
+        FxDef("swirl", "Pusaran", "Swirl", "Distorsi"), FxDef("fisheye", "Fisheye", "Fisheye", "Distorsi"),
+        FxDef("kaleidoscope", "Kaleidoskop", "Kaleidoscope", "Distorsi"), FxDef("mirror", "Cermin", "Mirror", "Distorsi"),
+        FxDef("mirror_v", "Cermin Vertikal", "Vertical Mirror", "Distorsi"), FxDef("tile", "Ubin", "Tile", "Distorsi"),
+        // Warna
+        FxDef("exposure", "Exposure", "Exposure", "Warna"), FxDef("color", "Kontras", "Contrast", "Warna"),
+        FxDef("vibrance", "Vibrance", "Vibrance", "Warna"), FxDef("hue_shift", "Geser Hue", "Hue Shift", "Warna"),
+        FxDef("duotone", "Duotone", "Duotone", "Warna"), FxDef("thermal", "Termal", "Thermal", "Warna"),
+        FxDef("sepia", "Sepia", "Sepia", "Warna"), FxDef("bw", "Hitam Putih", "Black & White", "Warna"),
+        FxDef("invert", "Negatif", "Invert", "Warna"), FxDef("posterize", "Posterize", "Posterize", "Warna"),
+        FxDef("sharpen", "Sharpen", "Sharpen", "Warna"),
+        // Stilisasi
+        FxDef("pixelate", "Pixelate", "Pixelate", "Stilisasi"), FxDef("mosaic", "Mosaik", "Mosaic", "Stilisasi"),
+        FxDef("halftone", "Halftone", "Halftone", "Stilisasi"), FxDef("cartoon", "Kartun", "Cartoon", "Stilisasi"),
+        FxDef("neon", "Neon", "Neon", "Stilisasi"), FxDef("edge", "Sketsa", "Sketch", "Stilisasi"),
+        FxDef("emboss", "Emboss", "Emboss", "Stilisasi"), FxDef("vignette", "Vignette", "Vignette", "Stilisasi"),
+        FxDef("shadow", "Bayangan", "Shadow", "Stilisasi"), FxDef("noise", "Noise", "Noise", "Stilisasi"),
+        // Retro
+        FxDef("vhs", "VHS", "VHS", "Retro"), FxDef("old_film", "Film Tua", "Old Film", "Retro"),
+        FxDef("fade_film", "Film Pudar", "Faded Film", "Retro"), FxDef("scanlines", "Scanline", "Scanlines", "Retro"),
+        FxDef("cinema_bars", "Bar Sinema", "Cinema Bars", "Retro")
     )
     val transitions = listOf("fade", "zoom", "slide", "wipe", "spin", "glitch", "blur", "flash", "3d", "camera")
 }
@@ -41,7 +60,12 @@ object ClipFx {
         "vignette" -> 1; "pixelate", "mosaic" -> 2; "rgb_split" -> 3; "glitch" -> 4; "noise" -> 5; "sharpen" -> 6
         "blur" -> 7; "wave" -> 8; "chromatic" -> 9; "shake" -> 10; "glow" -> 11; "zoom_blur" -> 12
         "motion_blur" -> 21; "lens_flare" -> 22; "particles" -> 23; "sepia" -> 24; "invert" -> 25
-        "mirror" -> 26; "bw" -> 27; "edge" -> 28; "shadow" -> 29; else -> 0
+        "mirror" -> 26; "bw" -> 27; "edge" -> 28; "shadow" -> 29
+        "bokeh" -> 30; "tilt_shift" -> 31; "duotone" -> 32; "posterize" -> 33; "halftone" -> 34; "vhs" -> 35
+        "light_leak" -> 36; "kaleidoscope" -> 37; "fisheye" -> 38; "swirl" -> 39; "ripple" -> 40; "emboss" -> 41
+        "cartoon" -> 42; "neon" -> 43; "thermal" -> 44; "hue_shift" -> 45; "fade_film" -> 46; "tile" -> 47
+        "scanlines" -> 48; "old_film" -> 49; "dream" -> 50; "cinema_bars" -> 51; "strobe" -> 52; "vibrance" -> 53
+        "pulse" -> 54; "mirror_v" -> 55; else -> 0
     }
     private fun trMode(type: String) = when (type) {
         "fade" -> 13; "flash" -> 14; "zoom", "camera" -> 15; "spin", "3d" -> 16; "slide" -> 17; "wipe" -> 18

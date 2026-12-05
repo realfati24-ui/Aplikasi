@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
@@ -53,6 +54,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.jayden.edit.data.Prefs
+import com.jayden.edit.data.safely
 import com.jayden.edit.data.tr
 import com.jayden.edit.engine.KeyframeEngine
 import com.jayden.edit.engine.TimelineOps
@@ -84,7 +86,7 @@ fun EditorScreen(vm: MainVM, onBack: () -> Unit, onExport: () -> Unit) {
     val p = vm.project
     if (p == null) { LaunchedEffect(Unit) { onBack() }; return }
     val preview = remember { Preview(ctx) }
-    DisposableEffect(Unit) { onDispose { preview.release() } }
+    DisposableEffect(Unit) { preview.onFallback = { vm.say(it) }; onDispose { preview.release() } }
     var playing by remember { mutableStateOf(false) }
     var tool by remember { mutableStateOf<Tool?>(Tool.EDIT) }
     var fullscreen by remember { mutableStateOf(false) }
@@ -95,14 +97,16 @@ fun EditorScreen(vm: MainVM, onBack: () -> Unit, onExport: () -> Unit) {
     var assetDialog by remember { mutableStateOf(false) }
     val total = TimelineOps.totalMs(p)
 
-    LaunchedEffect(Unit) { preview.setQuality(Prefs.previewQuality) }
+    LaunchedEffect(Unit) { safely { preview.setQuality(Prefs.previewQuality) } }
     LaunchedEffect(p) {
-        preview.load(p, vm.playheadMs)
-        delay(120)
-        if (!playing) preview.refreshFrame()
+        safely {
+            preview.load(p, vm.playheadMs)
+            delay(120)
+            if (!playing) preview.refreshFrame()
+        }
     }
     LaunchedEffect(playing) {
-        if (playing) {
+        safely { if (playing) {
             val t0 = TimelineOps.totalMs(vm.project ?: p)
             if (vm.playheadMs >= t0 - 50) { preview.seek(0); vm.playheadMs = 0 }
             preview.play()
@@ -120,12 +124,12 @@ fun EditorScreen(vm: MainVM, onBack: () -> Unit, onExport: () -> Unit) {
                 if (vm.playheadMs >= tot - 20) playing = false
                 delay(16)
             }
-        }
-        preview.pause()
+        } }
+        runCatching { preview.pause() }
     }
     fun seek(ms: Long) {
-        val m = ms.coerceIn(0, max(total, 1)); vm.playheadMs = m; preview.seek(m); preview.syncAudio(p, m, false)
-        if (!playing) preview.refreshFrame()
+        val m = ms.coerceIn(0, max(total, 1)); vm.playheadMs = m
+        runCatching { preview.seek(m); preview.syncAudio(p, m, false); if (!playing) preview.refreshFrame() }
     }
 
     val media = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -192,8 +196,15 @@ fun EditorScreen(vm: MainVM, onBack: () -> Unit, onExport: () -> Unit) {
         } }
         LazyRow(Modifier.fillMaxWidth().background(JColors.Navy).padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             items(Tool.values().toList()) { t ->
-                Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable { tool = if (tool == t) null else t }.padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(t.icon, null, tint = if (tool == t) JColors.Cyan else JColors.Text); Text(tr(t.id, t.en), fontSize = 10.sp, color = if (tool == t) JColors.Cyan else JColors.Text)
+                val on = tool == t
+                Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable { tool = if (on) null else t }.padding(horizontal = 8.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        Modifier.size(38.dp).clip(RoundedCornerShape(13.dp))
+                            .background(if (on) Brush.linearGradient(listOf(toolColor(t.ordinal), JColors.Blue)) else Brush.linearGradient(listOf(Color(0xFF14264F), Color(0xFF0E1B3D))))
+                            .border(1.dp, toolColor(t.ordinal).copy(alpha = if (on) .9f else .35f), RoundedCornerShape(13.dp)),
+                        contentAlignment = Alignment.Center
+                    ) { Icon(t.icon, null, tint = if (on) Color.White else toolColor(t.ordinal), modifier = Modifier.size(21.dp)) }
+                    Text(tr(t.id, t.en), fontSize = 10.sp, color = if (on) toolColor(t.ordinal) else JColors.Text, modifier = Modifier.padding(top = 2.dp))
                 }
             }
         }
@@ -294,10 +305,14 @@ private fun TimelineView(vm: MainVM, p: Project, dpPerSec: Float, playing: Boole
     val scroll = rememberScrollState()
     val vScroll = rememberScrollState()
     val density = LocalDensity.current
-    val dpPerMs = dpPerSec / 1000f
-    fun x(ms: Long): Dp = (ms * dpPerMs).dp
     val total = TimelineOps.totalMs(p)
-    val contentW = x(max(total + 6000, 12000))
+    // Compose gagal (crash) bila lebar layout > ~262k px: batasi zoom efektif & lebar konten.
+    val spanMs = max(total + 6000, 12000)
+    val maxDps = ((190_000f / density.density) / (spanMs / 1000f)).coerceAtLeast(5f)
+    val dps = dpPerSec.coerceIn(minOf(15f, maxDps), maxDps)
+    val dpPerMs = dps / 1000f
+    fun x(ms: Long): Dp = (ms * dpPerMs).dp
+    val contentW = x(spanMs)
     val bodyH = RULER_H + TRACK_H * TrackType.values().size
     LaunchedEffect(vm.playheadMs, playing) { if (playing) scroll.scrollTo(max(0, with(density) { x(vm.playheadMs).roundToPx() } - 250)) }
 
@@ -305,7 +320,7 @@ private fun TimelineView(vm: MainVM, p: Project, dpPerSec: Float, playing: Boole
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(tr("Timeline", "Timeline"), color = JColors.Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
             IconButton({ setZoom((dpPerSec / 1.4f).coerceAtLeast(15f)) }, Modifier.size(28.dp)) { Icon(Icons.Filled.ZoomOut, null, tint = JColors.Text) }
-            IconButton({ setZoom((dpPerSec * 1.4f).coerceAtMost(500f)) }, Modifier.size(28.dp)) { Icon(Icons.Filled.ZoomIn, null, tint = JColors.Text) }
+            IconButton({ setZoom((dpPerSec * 1.4f).coerceAtMost(500f).coerceAtMost(maxDps)) }, Modifier.size(28.dp)) { Icon(Icons.Filled.ZoomIn, null, tint = JColors.Text) }
         }
         Row(Modifier.weight(1f).fillMaxWidth().verticalScroll(vScroll)) {
             Column(Modifier.width(34.dp)) {
@@ -354,7 +369,7 @@ private fun ClipBox(vm: MainVM, c: Clip, dpPerMs: Float, x: (Long) -> Dp) {
     val color = when (c.track) { TrackType.VIDEO -> Color(0xFF1D4ED8); TrackType.AUDIO -> Color(0xFF0E9AA7); TrackType.TEXT -> Color(0xFF5B6CFF); TrackType.STICKER -> Color(0xFF2563EB); TrackType.SHAPE -> Color(0xFF7C3AED); TrackType.OVERLAY -> Color(0xFF0891B2) }
     val thumb by produceState<Bitmap?>(null, c.uri, c.srcInMs) { if (c.track == TrackType.VIDEO || c.track == TrackType.OVERLAY) value = ThumbCache.load(ctx, c.uri, c.isImage, c.srcInMs) }
 
-    Box(Modifier.offset(x = x(c.startMs) + (dragMs / density).dp).width(x(c.durMs)).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(color)
+    Box(Modifier.offset(x = x(c.startMs) + (dragMs / density).dp).width(x(c.durMs).coerceAtLeast(6.dp)).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(color)
         .border(if (selected) 2.dp else 0.dp, if (selected) JColors.Cyan else Color.Transparent, RoundedCornerShape(8.dp))
         .pointerInput(c.id) { detectTapGestures { vm.selectedId = c.id } }
         .pointerInput(c.id, c.startMs) {
@@ -505,12 +520,16 @@ private fun ToolPanel(tool: Tool, vm: MainVM, addVideo: () -> Unit, addAudio: ()
             var cat by remember { mutableStateOf("Semua") }
             Column {
                 if (c == null || c.track != TrackType.VIDEO) Text(tr("Pilih klip video untuk menerapkan efek", "Select a video clip to apply effects"), color = JColors.Muted, fontSize = 12.sp)
-                LazyRow { items(listOf("Semua", "★") + FxCatalog.categories) { k -> JChip(k, k == cat) { cat = k } } }
+                LazyRow(Modifier.padding(bottom = 6.dp)) { items(listOf("Semua", "★") + FxCatalog.categories) { k -> IconChip(catIcon(k), k, k == cat) { cat = k } } }
                 LazyRow { items(FxCatalog.all.filter { cat == "Semua" || (cat == "★" && it.type in Prefs.favFx) || it.category == cat }) { f ->
-                    JChip((if (f.type in Prefs.favFx) "★ " else "") + tr(f.id, f.en), false) { vm.addFx(f.type) } } }
+                    val fav = f.type in Prefs.favFx
+                    FxCard("fx", f.type, tr(f.id, f.en), false, fav, { Prefs.favFx = if (fav) Prefs.favFx - f.type else Prefs.favFx + f.type; Prefs.save() }) { vm.addFx(f.type) }
+                } }
                 if (c != null) c.effects.forEach { fx ->
                     val def = FxCatalog.all.firstOrNull { it.type == fx.type }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                        FxThumb("fx", fx.type, Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)))
+                        Spacer(Modifier.width(8.dp))
                         Box(Modifier.weight(1f)) { PropSlider(vm, c, "fx:" + fx.id, def?.let { tr(it.id, it.en) } ?: fx.type, 0f..1f) }
                         IconButton({ vm.removeFx(fx.id) }) { Icon(Icons.Filled.Close, null, tint = JColors.Muted) }
                     }
@@ -531,7 +550,7 @@ private fun ToolPanel(tool: Tool, vm: MainVM, addVideo: () -> Unit, addAudio: ()
             var type by remember { mutableStateOf("fade") }; var dur by remember { mutableFloatStateOf(.5f) }; var inten by remember { mutableFloatStateOf(1f) }
             Column {
                 Text(tr("Transisi antara klip terpilih dan klip berikutnya", "Transition between selected clip and the next"), color = JColors.Muted, fontSize = 12.sp)
-                LazyRow { items(FxCatalog.transitions) { t -> JChip(t, t == type) { type = t } } }
+                LazyRow { items(FxCatalog.transitions) { t -> FxCard("tr", t, t.replaceFirstChar { ch -> ch.uppercase() }, t == type) { type = t } } }
                 LabeledSlider(tr("Durasi", "Duration"), dur, .1f..2f, { dur = it }) { "%.1fs".format(it) }
                 LabeledSlider(tr("Intensitas", "Intensity"), inten, .2f..1f, { inten = it })
                 Row { JChip(tr("Terapkan", "Apply"), true) { vm.setTransition(type, (dur * 1000).toLong(), inten) }; JChip(tr("Hapus", "Remove"), false) { vm.setTransition(null, 0, 0f) } }

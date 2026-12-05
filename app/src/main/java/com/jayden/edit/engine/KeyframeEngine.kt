@@ -22,7 +22,7 @@ object KeyframeEngine {
         Easing.EASE_IN -> bezier(0.42f, 0f, 1f, 1f, p)
         Easing.EASE_OUT -> bezier(0f, 0f, 0.58f, 1f, p)
         Easing.EASE_IN_OUT -> bezier(0.42f, 0f, 0.58f, 1f, p)
-        Easing.BEZIER -> bezier(a.bz[0], a.bz[1], a.bz[2], a.bz[3], p)
+        Easing.BEZIER -> bezier(a.bz.getOrElse(0) { .25f }, a.bz.getOrElse(1) { .1f }, a.bz.getOrElse(2) { .25f }, a.bz.getOrElse(3) { 1f }, p)
     }
 
     /** Cubic bezier ala CSS: cari parameter s sehingga x(s)=p, kembalikan y(s). */

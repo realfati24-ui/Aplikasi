@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.jayden.edit.data.CrashLog
 import com.jayden.edit.data.Prefs
 import com.jayden.edit.ui.AppNav
 import com.jayden.edit.ui.JaydenTheme
@@ -16,6 +17,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         Prefs.init(this)
         enableEdgeToEdge()
         setContent { JaydenTheme { AppNav(vm) } }
