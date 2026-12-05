@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -26,10 +27,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -58,12 +61,16 @@ import com.jayden.edit.media.Preview
 import com.jayden.edit.media.ThumbCache
 import com.jayden.edit.model.*
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 import kotlin.math.roundToInt
 
 private enum class Tool(val icon: androidx.compose.ui.graphics.vector.ImageVector, val id: String, val en: String) {
     EDIT(Icons.Filled.ContentCut, "Edit", "Edit"), AUDIO(Icons.Filled.MusicNote, "Audio", "Audio"),
     TEXT(Icons.Filled.TextFields, "Teks", "Text"), STICKER(Icons.Filled.EmojiEmotions, "Stiker", "Sticker"),
+    LAYER(Icons.Filled.Layers, "Layer", "Layer"),
     FX(Icons.Filled.AutoAwesome, "Efek", "Effects"), FILTER(Icons.Filled.Tune, "Filter", "Filter"),
     KEY(Icons.Filled.Timeline, "Keyframe", "Keyframe"), TRANS(Icons.Filled.SwapHoriz, "Transisi", "Transition")
 }
@@ -125,6 +132,10 @@ fun EditorScreen(vm: MainVM, onBack: () -> Unit, onExport: () -> Unit) {
         uris.forEach { runCatching { ctx.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
         if (uris.isNotEmpty()) vm.addMedia(uris)
     }
+    val overlayPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { runCatching { ctx.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+        if (uris.isNotEmpty()) vm.addOverlayImages(uris)
+    }
     val landscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
 
     BackHandler { if (fullscreen) fullscreen = false else { playing = false; vm.saveNow(); onBack() } }
@@ -132,26 +143,24 @@ fun EditorScreen(vm: MainVM, onBack: () -> Unit, onExport: () -> Unit) {
 
     @Composable fun PreviewArea(mod: Modifier) = Column(mod) {
         Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
-            BoxWithConstraints(Modifier.aspectRatio(p.aspectW / p.aspectH.toFloat()).clip(RoundedCornerShape(6.dp)).background(Color.Black)) {
+            BoxWithConstraints(Modifier.aspectRatio(p.aspectW / p.aspectH.toFloat()).clip(RoundedCornerShape(6.dp)).background(Color.Black)
+                .pointerInput(vm.selectedId) {
+                    // Gizmo: geser = posisi, pinch = skala, dua jari memutar = rotasi (auto-keyframe bila sudah ada keyframe)
+                    detectTransformGestures { _, pan, zoom, rot ->
+                        val id = vm.selectedId ?: return@detectTransformGestures
+                        val cur = vm.project?.let { pr -> TimelineOps.find(pr, id) } ?: return@detectTransformGestures
+                        if (cur.track == TrackType.AUDIO) return@detectTransformGestures
+                        val m = HashMap<String, Float>()
+                        if (pan.x != 0f) m["posX"] = (vm.current(cur, "posX") + pan.x / (size.width / 2f)).coerceIn(-2f, 2f)
+                        if (pan.y != 0f) m["posY"] = (vm.current(cur, "posY") - pan.y / (size.height / 2f)).coerceIn(-2f, 2f)
+                        if (zoom != 1f) m["scale"] = (vm.current(cur, "scale") * zoom).coerceIn(.1f, 3f)
+                        if (rot != 0f) m["rotation"] = ((vm.current(cur, "rotation") - rot + 180f) % 360f + 360f) % 360f - 180f
+                        if (m.isNotEmpty()) vm.setProps(id, m)
+                    }
+                }) {
                 AndroidView({ c -> PlayerView(c).apply { player = preview.player; useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM; setShutterBackgroundColor(android.graphics.Color.TRANSPARENT) } }, Modifier.fillMaxSize())
-                val hPx = with(LocalDensity.current) { maxHeight.toPx() }
-                val wPx = with(LocalDensity.current) { maxWidth.toPx() }
-                (TimelineOps.clips(p, TrackType.TEXT) + TimelineOps.clips(p, TrackType.STICKER)).filter { vm.playheadMs >= it.startMs && vm.playheadMs < it.endMs }.forEach { c ->
-                    val rel = vm.playheadMs - c.startMs
-                    val kf = c.keyframes
-                    val sc = KeyframeEngine.value(kf["scale"], rel, c.scale)
-                    Text(c.text, color = Color(c.textColor), fontSize = with(LocalDensity.current) { (c.textSize * hPx / 1080f).toSp() },
-                        fontWeight = if (c.bold) FontWeight.Bold else FontWeight.Normal, fontStyle = if (c.italic) FontStyle.Italic else FontStyle.Normal,
-                        modifier = Modifier.align(Alignment.Center)
-                            .offset(x = maxWidth / 2 * KeyframeEngine.value(kf["posX"], rel, c.posX), y = -(maxHeight / 2) * KeyframeEngine.value(kf["posY"], rel, c.posY))
-                            .pointerInput(c.id) { detectTapGestures { vm.selectedId = c.id } }
-                            .pointerInput(c.id) {
-                                detectDragGestures(onDragStart = { vm.selectedId = c.id }) { ch, d ->
-                                    ch.consume(); vm.nudge(c.id, d.x / (wPx / 2f), -d.y / (hPx / 2f))
-                                }
-                            }
-                            .graphicsLayer { scaleX = sc; scaleY = sc; rotationZ = -KeyframeEngine.value(kf["rotation"], rel, c.rotation); alpha = KeyframeEngine.value(kf["opacity"], rel, c.opacity) }
-                            .then(if (vm.selectedId == c.id) Modifier.border(1.dp, JColors.Cyan) else Modifier))
+                listOf(TrackType.OVERLAY, TrackType.SHAPE, TrackType.TEXT, TrackType.STICKER).forEach { tt ->
+                    TimelineOps.clips(p, tt).filter { vm.playheadMs >= it.startMs && vm.playheadMs < it.endMs }.forEach { c -> LayerView(vm, c) }
                 }
                 if (safeArea) Box(Modifier.fillMaxSize().padding(maxWidth * .05f, maxHeight * .05f).border(1.dp, JColors.Cyan.copy(alpha = .7f)))
             }
@@ -179,7 +188,7 @@ fun EditorScreen(vm: MainVM, onBack: () -> Unit, onExport: () -> Unit) {
     @Composable fun Bottom(mod: Modifier) = Column(mod) {
         TimelineView(vm, p, dpPerSec, playing, ::seek, { dpPerSec = it }, Modifier.weight(1f))
         tool?.let { t -> Box(Modifier.fillMaxWidth().heightIn(max = 210.dp).background(JColors.Navy2).verticalScroll(rememberScrollState()).padding(10.dp)) {
-            ToolPanel(t, vm, { media.launch(arrayOf("video/*", "image/*")) }, { media.launch(arrayOf("audio/*")) }, { assetDialog = true })
+            ToolPanel(t, vm, { media.launch(arrayOf("video/*", "image/*")) }, { media.launch(arrayOf("audio/*")) }, { assetDialog = true }, { overlayPicker.launch(arrayOf("image/*")) })
         } }
         LazyRow(Modifier.fillMaxWidth().background(JColors.Navy).padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             items(Tool.values().toList()) { t ->
@@ -213,6 +222,52 @@ fun EditorScreen(vm: MainVM, onBack: () -> Unit, onExport: () -> Unit) {
 }
 
 @Composable
+private fun BoxWithConstraintsScope.LayerView(vm: MainVM, c: Clip) {
+    val ctx = LocalContext.current
+    val rel = vm.playheadMs - c.startMs
+    val kf = c.keyframes
+    val sc = KeyframeEngine.value(kf["scale"], rel, c.scale)
+    val hPx = with(LocalDensity.current) { maxHeight.toPx() }
+    val common = Modifier.align(Alignment.Center)
+        .offset(x = maxWidth / 2 * KeyframeEngine.value(kf["posX"], rel, c.posX), y = -(maxHeight / 2) * KeyframeEngine.value(kf["posY"], rel, c.posY))
+        .pointerInput(c.id) { detectTapGestures { vm.selectedId = c.id } }
+        .graphicsLayer { scaleX = sc; scaleY = sc; rotationZ = -KeyframeEngine.value(kf["rotation"], rel, c.rotation); alpha = KeyframeEngine.value(kf["opacity"], rel, c.opacity) }
+        .then(if (vm.selectedId == c.id) Modifier.border(1.dp, JColors.Cyan) else Modifier)
+    when (c.track) {
+        TrackType.TEXT, TrackType.STICKER ->
+            Text(c.text, color = Color(c.textColor), fontSize = with(LocalDensity.current) { (c.textSize * hPx / 1080f).toSp() },
+                fontWeight = if (c.bold) FontWeight.Bold else FontWeight.Normal, fontStyle = if (c.italic) FontStyle.Italic else FontStyle.Normal,
+                modifier = common)
+        TrackType.SHAPE ->
+            androidx.compose.foundation.Canvas(common.size(maxWidth * c.shapeW, maxHeight * c.shapeH)) { drawShapeLayer(c) }
+        TrackType.OVERLAY -> {
+            val bmp by produceState<Bitmap?>(null, c.uri) { value = ThumbCache.load(ctx, c.uri, true) }
+            bmp?.let { b -> Image(b.asImageBitmap(), null, common.width(maxWidth * c.shapeW).aspectRatio(b.width / b.height.toFloat()), contentScale = ContentScale.FillBounds) }
+        }
+        else -> {}
+    }
+}
+
+private fun DrawScope.drawShapeLayer(c: Clip) {
+    val col = Color(c.textColor)
+    val w = size.width; val h = size.height
+    when (c.shape) {
+        "circle" -> drawOval(col, Offset.Zero, size)
+        "triangle" -> drawPath(Path().apply { moveTo(w / 2f, 0f); lineTo(w, h); lineTo(0f, h); close() }, col)
+        "star" -> drawPath(Path().apply {
+            for (i in 0 until 10) {
+                val r = if (i % 2 == 0) 1.0 else 0.45
+                val a = -Math.PI / 2 + i * Math.PI / 5
+                val x = (w / 2f + cos(a) * r * w / 2f).toFloat(); val y = (h / 2f + sin(a) * r * h / 2f).toFloat()
+                if (i == 0) moveTo(x, y) else lineTo(x, y)
+            }
+            close()
+        }, col)
+        else -> drawRoundRect(col, Offset.Zero, size, CornerRadius(c.corner * minOf(w, h) / 2f))
+    }
+}
+
+@Composable
 private fun AssetPickerDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
     var tab by remember { mutableStateOf("audio") }
     val list = Prefs.assets.filter { it.startsWith("$tab|") }.sortedByDescending { it in Prefs.favAssets }
@@ -243,7 +298,7 @@ private fun TimelineView(vm: MainVM, p: Project, dpPerSec: Float, playing: Boole
     fun x(ms: Long): Dp = (ms * dpPerMs).dp
     val total = TimelineOps.totalMs(p)
     val contentW = x(max(total + 6000, 12000))
-    val bodyH = RULER_H + TRACK_H * 4
+    val bodyH = RULER_H + TRACK_H * TrackType.values().size
     LaunchedEffect(vm.playheadMs, playing) { if (playing) scroll.scrollTo(max(0, with(density) { x(vm.playheadMs).roundToPx() } - 250)) }
 
     Column(modifier.background(JColors.bg)) {
@@ -255,7 +310,7 @@ private fun TimelineView(vm: MainVM, p: Project, dpPerSec: Float, playing: Boole
         Row(Modifier.weight(1f).fillMaxWidth().verticalScroll(vScroll)) {
             Column(Modifier.width(34.dp)) {
                 Spacer(Modifier.height(RULER_H))
-                listOf(Icons.Filled.Movie, Icons.Filled.MusicNote, Icons.Filled.TextFields, Icons.Filled.EmojiEmotions).forEach {
+                listOf(Icons.Filled.Movie, Icons.Filled.MusicNote, Icons.Filled.TextFields, Icons.Filled.EmojiEmotions, Icons.Filled.Category, Icons.Filled.Image).forEach {
                     Box(Modifier.height(TRACK_H).fillMaxWidth(), contentAlignment = Alignment.Center) { Icon(it, null, tint = JColors.Muted, modifier = Modifier.size(18.dp)) } }
             }
             Box(Modifier.weight(1f).height(bodyH).horizontalScroll(scroll)) {
@@ -296,8 +351,8 @@ private fun ClipBox(vm: MainVM, c: Clip, dpPerMs: Float, x: (Long) -> Dp) {
     val density = LocalDensity.current.density
     val selected = vm.selectedId == c.id
     var dragMs by remember(c.id, c.startMs) { mutableFloatStateOf(0f) }
-    val color = when (c.track) { TrackType.VIDEO -> Color(0xFF1D4ED8); TrackType.AUDIO -> Color(0xFF0E9AA7); TrackType.TEXT -> Color(0xFF5B6CFF); TrackType.STICKER -> Color(0xFF2563EB) }
-    val thumb by produceState<Bitmap?>(null, c.uri, c.srcInMs) { if (c.track == TrackType.VIDEO) value = ThumbCache.load(ctx, c.uri, c.isImage, c.srcInMs) }
+    val color = when (c.track) { TrackType.VIDEO -> Color(0xFF1D4ED8); TrackType.AUDIO -> Color(0xFF0E9AA7); TrackType.TEXT -> Color(0xFF5B6CFF); TrackType.STICKER -> Color(0xFF2563EB); TrackType.SHAPE -> Color(0xFF7C3AED); TrackType.OVERLAY -> Color(0xFF0891B2) }
+    val thumb by produceState<Bitmap?>(null, c.uri, c.srcInMs) { if (c.track == TrackType.VIDEO || c.track == TrackType.OVERLAY) value = ThumbCache.load(ctx, c.uri, c.isImage, c.srcInMs) }
 
     Box(Modifier.offset(x = x(c.startMs) + (dragMs / density).dp).width(x(c.durMs)).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(color)
         .border(if (selected) 2.dp else 0.dp, if (selected) JColors.Cyan else Color.Transparent, RoundedCornerShape(8.dp))
@@ -349,7 +404,7 @@ private fun ClipBox(vm: MainVM, c: Clip, dpPerMs: Float, x: (Long) -> Dp) {
 
 // ============================ PANELS ============================
 @Composable
-private fun ToolPanel(tool: Tool, vm: MainVM, addVideo: () -> Unit, addAudio: () -> Unit, openAssets: () -> Unit) {
+private fun ToolPanel(tool: Tool, vm: MainVM, addVideo: () -> Unit, addAudio: () -> Unit, openAssets: () -> Unit, addOverlay: () -> Unit) {
     val c = vm.selected
     when (tool) {
         Tool.EDIT -> Column {
@@ -369,13 +424,13 @@ private fun ToolPanel(tool: Tool, vm: MainVM, addVideo: () -> Unit, addAudio: ()
             }
             if (c == null) Text(tr("Pilih klip di timeline", "Select a clip on the timeline"), color = JColors.Muted, fontSize = 12.sp)
             else {
-                if (c.track == TrackType.VIDEO || c.track == TrackType.TEXT || c.track == TrackType.STICKER) {
+                if (c.track != TrackType.AUDIO) {
                     PropSlider(vm, c, "scale", tr("Skala", "Scale"), .1f..3f); PropSlider(vm, c, "rotation", tr("Rotasi", "Rotate"), -180f..180f)
                     PropSlider(vm, c, "opacity", "Opacity", 0f..1f); PropSlider(vm, c, "posX", "Pos X", -1f..1f); PropSlider(vm, c, "posY", "Pos Y", -1f..1f)
                 }
-                if (c.track != TrackType.TEXT && c.track != TrackType.STICKER && !c.isImage)
+                if ((c.track == TrackType.VIDEO || c.track == TrackType.AUDIO) && !c.isImage)
                     LabeledSlider(tr("Kecepatan", "Speed"), c.speed, .25f..4f, { v -> vm.updateSel("speed") { it.copy(speed = v) } }) { "%.2fx".format(it) }
-                if (c.track == TrackType.TEXT || c.track == TrackType.STICKER || c.isImage)
+                if (c.track != TrackType.VIDEO && c.track != TrackType.AUDIO || c.isImage)
                     LabeledSlider(tr("Durasi", "Duration"), c.durMs / 1000f, .5f..30f, { v -> vm.updateSel("dur") { it.copy(srcOutMs = it.srcInMs + (v * 1000).toLong()) } }) { "%.1fs".format(it) }
             }
         }
@@ -420,6 +475,30 @@ private fun ToolPanel(tool: Tool, vm: MainVM, addVideo: () -> Unit, addAudio: ()
             val emos = EMOJIS.sortedByDescending { ("emoji|" + it) in Prefs.favAssets }
             androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth()) {
                 emos.forEach { e -> Text(e, fontSize = 28.sp, modifier = Modifier.padding(6.dp).clickable { vm.addSticker(e) }) }
+            }
+        }
+        Tool.LAYER -> {
+            val sc = c?.takeIf { it.track == TrackType.SHAPE }
+            val oc = c?.takeIf { it.track == TrackType.OVERLAY }
+            val cols = listOf(0xFFFFFFFF, 0xFF22D3EE, 0xFF3B82F6, 0xFFFBBF24, 0xFFFF5A5A, 0xFF22C55E, 0xFFA855F7, 0xFF000000).map { it.toInt() }
+            Column {
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    SmallBtn(Icons.Filled.CropSquare, tr("Kotak", "Rectangle"), { vm.addShape("rect") })
+                    SmallBtn(Icons.Filled.RadioButtonUnchecked, tr("Lingkaran", "Circle"), { vm.addShape("circle") })
+                    SmallBtn(Icons.Filled.ChangeHistory, tr("Segitiga", "Triangle"), { vm.addShape("triangle") })
+                    SmallBtn(Icons.Filled.Star, tr("Bintang", "Star"), { vm.addShape("star") })
+                    SmallBtn(Icons.Filled.Image, tr("Gambar", "Image"), addOverlay)
+                }
+                if (sc != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        cols.forEach { col -> Box(Modifier.padding(4.dp).size(26.dp).clip(RoundedCornerShape(50)).background(Color(col)).border(1.dp, Color.White, RoundedCornerShape(50)).clickable { vm.updateSel { it.copy(textColor = col) } }) }
+                    }
+                    LabeledSlider(tr("Lebar", "Width"), sc.shapeW, .05f..1f, { v -> vm.updateSel("sw") { it.copy(shapeW = v) } })
+                    LabeledSlider(tr("Tinggi", "Height"), sc.shapeH, .05f..1f, { v -> vm.updateSel("sh") { it.copy(shapeH = v) } })
+                    if (sc.shape == "rect") LabeledSlider(tr("Sudut", "Corner"), sc.corner, 0f..1f, { v -> vm.updateSel("sr") { it.copy(corner = v) } })
+                } else if (oc != null) {
+                    LabeledSlider(tr("Lebar", "Width"), oc.shapeW, .05f..1f, { v -> vm.updateSel("ow") { it.copy(shapeW = v, shapeH = v) } })
+                } else Text(tr("Tambah shape atau gambar overlay; atur posisi/skala/rotasi/opacity di tab Edit & Keyframe, atau cubit/geser langsung di preview.", "Add a shape or image overlay; adjust position/scale/rotation/opacity in Edit & Keyframe, or pinch/drag directly in the preview."), color = JColors.Muted, fontSize = 12.sp)
             }
         }
         Tool.FX -> {
@@ -506,7 +585,29 @@ private fun KeyframePanel(vm: MainVM, c: Clip?) {
         LabeledSlider(tr("Nilai", "Value"), vm.current(c, key), range, { vm.setProp(c, key, it) })
         // Graph editor
         val kfs = c.keyframes[key]
-        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(90.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF071230))) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF071230))
+            .pointerInput(c.id, key) {
+                // Drag titik keyframe: geser horizontal = waktu, vertikal = nilai
+                var curT: Long? = null
+                detectDragGestures(
+                    onDragStart = { o ->
+                        val cl = vm.project?.let { pr -> TimelineOps.find(pr, c.id) }
+                        val d = (cl?.durMs ?: 1L).toFloat().coerceAtLeast(1f)
+                        curT = cl?.keyframes?.get(key)?.minByOrNull { k -> abs(size.width * k.t / d - o.x) }
+                            ?.takeIf { k -> abs(size.width * k.t / d - o.x) < 48f }?.t
+                    },
+                    onDragEnd = { curT = null }, onDragCancel = { curT = null }
+                ) { ch, _ ->
+                    val t0 = curT
+                    val cl = vm.project?.let { pr -> TimelineOps.find(pr, c.id) }
+                    if (t0 != null && cl != null) {
+                        ch.consume()
+                        val nt = (ch.position.x / size.width * cl.durMs).toLong().coerceIn(0L, cl.durMs)
+                        val nv = (range.endInclusive - (ch.position.y / size.height) * (range.endInclusive - range.start)).coerceIn(range.start, range.endInclusive)
+                        vm.moveKeyframe(c.id, key, t0, nt, nv); curT = nt
+                    }
+                }
+            }) {
             val dur = c.durMs.toFloat().coerceAtLeast(1f)
             val path = Path()
             val lo = range.start; val hi = range.endInclusive

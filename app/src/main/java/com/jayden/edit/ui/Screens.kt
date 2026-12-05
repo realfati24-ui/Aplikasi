@@ -2,6 +2,8 @@
 package com.jayden.edit.ui
 
 import android.Manifest
+import android.graphics.BitmapFactory
+import java.net.URL
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -141,7 +143,7 @@ fun MainTabs(vm: MainVM, openEditor: (String) -> Unit, go: (String) -> Unit) {
                 0 -> HomeTab(vm, ::createNew, openEditor, go) { tab = 1 }
                 1 -> TemplatesTab(::createNew)
                 3 -> InboxTab()
-                4 -> ProfileTab(go)
+                4 -> ProfileTab(vm, go)
             }
         }
     }
@@ -296,15 +298,59 @@ fun InboxTab() {
     }
 }
 
-@Composable fun ProfileTab(go: (String) -> Unit) = Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    Text(tr("Profil", "Profile"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-    Row(Modifier.fillMaxWidth().glass(16).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Filled.Person, null, tint = JColors.Cyan, modifier = Modifier.size(40.dp)); Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) { Text("Jayden Edit", color = Color.White, fontWeight = FontWeight.Bold); Text("v3.0.0", color = JColors.Muted, fontSize = 12.sp) }
-        if (Prefs.premium) Icon(Icons.Filled.WorkspacePremium, null, tint = JColors.Gold)
+@Composable
+fun Avatar(url: String, size: Int = 44) {
+    val bmp by produceState<Bitmap?>(null, url) {
+        value = if (url.isBlank()) null else withContext(Dispatchers.IO) { runCatching { URL(url).openStream().use { BitmapFactory.decodeStream(it) } }.getOrNull() }
     }
-    GradientButton("Premium", { go("premium") }, Modifier.fillMaxWidth())
-    GradientButton(tr("Pengaturan", "Settings"), { go("settings") }, Modifier.fillMaxWidth())
+    Box(Modifier.size(size.dp).clip(CircleShape).background(JColors.Panel), contentAlignment = Alignment.Center) {
+        bmp?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            ?: Icon(Icons.Filled.Person, null, tint = JColors.Cyan, modifier = Modifier.size((size * .6f).dp))
+    }
+}
+
+@Composable
+fun ProfileTab(vm: MainVM, go: (String) -> Unit) {
+    val ctx = LocalContext.current
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(tr("Profil", "Profile"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Row(Modifier.fillMaxWidth().glass(16).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(Prefs.accAvatar, 48); Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                val loggedIn = Prefs.accProvider.isNotEmpty()
+                Text(if (loggedIn) Prefs.accName else "Jayden Edit", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(if (loggedIn) (if (Prefs.accProvider == "google") "Google • " else "TikTok • ") + Prefs.accEmail else "v3.3.0", color = JColors.Muted, fontSize = 12.sp, maxLines = 1)
+            }
+            if (Prefs.premium) Icon(Icons.Filled.WorkspacePremium, null, tint = JColors.Gold)
+        }
+        if (Prefs.accProvider.isEmpty()) GradientButton(tr("Masuk / Daftar", "Sign in"), { go("login") }, Modifier.fillMaxWidth())
+        else GradientButton(tr("Keluar", "Sign out"), { vm.logout(ctx) }, Modifier.fillMaxWidth())
+        GradientButton("Premium", { go("premium") }, Modifier.fillMaxWidth())
+        GradientButton(tr("Pengaturan", "Settings"), { go("settings") }, Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+fun LoginScreen(vm: MainVM, onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    LaunchedEffect(Prefs.accProvider) { if (Prefs.accProvider.isNotEmpty()) onDone() }
+    Column(Modifier.screenBg().statusBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        GlowIcon(Icons.Filled.Person, "", {}, size = 96)
+        Spacer(Modifier.height(20.dp))
+        Text(tr("Masuk ke Jayden Edit", "Sign in to Jayden Edit"), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(tr("Simpan profil Anda dan sambungkan akun. Project tetap tersimpan lokal di perangkat.", "Save your profile and link an account. Projects stay stored locally on your device."),
+            color = JColors.Muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp, bottom = 28.dp))
+        GradientButton(tr("Lanjutkan dengan Google", "Continue with Google"), { (ctx as? Activity)?.let { vm.loginGoogle(it) } }, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Color.Black)
+            .border(1.dp, Color.White.copy(alpha = .5f), RoundedCornerShape(26.dp))
+            .clickable { vm.loginTikTok(ctx) }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+            Text(tr("Lanjutkan dengan TikTok", "Continue with TikTok"), color = Color.White, fontWeight = FontWeight.Bold)
+        }
+        TextButton({ Prefs.loginSkipped = true; Prefs.save(); onDone() }, Modifier.padding(top = 16.dp)) {
+            Text(tr("Lewati untuk sekarang", "Skip for now"), color = JColors.Cyan)
+        }
+    }
 }
 
 // ---------------- Effects catalog ----------------

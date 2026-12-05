@@ -5,7 +5,13 @@ import kotlin.math.abs
 
 /** Operasi murni (immutable) pada timeline. Track VIDEO bersifat magnetik (klip selalu berurutan rapat). */
 object TimelineOps {
-    fun clips(p: Project, t: TrackType) = p.tracks.first { it.type == t }.clips
+    fun clips(p: Project, t: TrackType): List<Clip> = p.tracks.firstOrNull { it.type == t }?.clips ?: emptyList()
+
+    /** Pastikan semua jenis track ada (project lama dari versi sebelumnya belum punya SHAPE/OVERLAY). */
+    fun normalize(p: Project): Project {
+        if (TrackType.values().all { t -> p.tracks.any { it.type == t } }) return p
+        return p.copy(tracks = TrackType.values().map { t -> p.tracks.firstOrNull { it.type == t } ?: Track(t) })
+    }
     fun main(p: Project) = clips(p, TrackType.VIDEO)
     fun all(p: Project) = p.tracks.flatMap { it.clips }
     fun find(p: Project, id: String?) = all(p).firstOrNull { it.id == id }
@@ -18,7 +24,7 @@ object TimelineOps {
         }
     })
 
-    private fun mapTracks(p: Project, f: (Track) -> Track) = relay(p.copy(tracks = p.tracks.map(f)))
+    private fun mapTracks(p: Project, f: (Track) -> Track): Project = normalize(p).let { q -> relay(q.copy(tracks = q.tracks.map(f))) }
 
     fun update(p: Project, id: String, f: (Clip) -> Clip) =
         mapTracks(p) { tr -> tr.copy(clips = tr.clips.map { if (it.id == id) f(it) else it }) }

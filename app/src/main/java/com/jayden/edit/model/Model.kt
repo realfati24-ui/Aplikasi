@@ -5,7 +5,7 @@ import java.util.UUID
 
 fun uid(): String = UUID.randomUUID().toString().take(8)
 
-@Serializable enum class TrackType { VIDEO, AUDIO, TEXT, STICKER }
+@Serializable enum class TrackType { VIDEO, AUDIO, TEXT, STICKER, SHAPE, OVERLAY }
 @Serializable enum class Easing { LINEAR, EASE_IN, EASE_OUT, EASE_IN_OUT, BEZIER }
 
 @Serializable
@@ -36,6 +36,10 @@ data class Clip(
     val fadeInMs: Long = 0,
     val fadeOutMs: Long = 0,
     val muted: Boolean = false,
+    val shape: String = "",           // rect | circle | triangle | star (track SHAPE)
+    val shapeW: Float = 0.4f,          // lebar relatif terhadap frame (SHAPE & OVERLAY)
+    val shapeH: Float = 0.4f,
+    val corner: Float = 0f,            // 0..1 radius sudut (rect)
     val text: String = "",
     val textColor: Int = 0xFFFFFFFF.toInt(),
     val textSize: Float = 64f,         // px pada tinggi 1080

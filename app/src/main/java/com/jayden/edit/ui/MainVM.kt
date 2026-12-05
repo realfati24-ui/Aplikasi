@@ -1,6 +1,8 @@
 package com.jayden.edit.ui
 
+import android.app.Activity
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
@@ -45,6 +47,16 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
 
     fun say(s: String) { toast.tryEmit(s) }
     val selected: Clip? get() = project?.let { TimelineOps.find(it, selectedId) }
+
+    // ---------- akun ----------
+    fun loginGoogle(activity: Activity) = viewModelScope.launch {
+        Auth.google(activity)?.let { say(it) } ?: say(tr("Login Google berhasil", "Google sign-in successful"))
+    }
+    fun loginTikTok(ctx: Context) { Auth.startTikTok(ctx)?.let { say(it) } }
+    fun onTikTokCallback(u: Uri) = viewModelScope.launch {
+        Auth.finishTikTok(u)?.let { say(it) } ?: say(tr("Login TikTok berhasil", "TikTok sign-in successful"))
+    }
+    fun logout(ctx: Context) = viewModelScope.launch { Auth.signOut(ctx); say(tr("Anda telah keluar", "Signed out")) }
 
     // ---------- project lifecycle ----------
     fun open(id: String, onReady: () -> Unit = {}) = viewModelScope.launch {
@@ -151,6 +163,50 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     fun moveClip(id: String, ms: Long) = commit { p -> TimelineOps.move(p, id, TimelineOps.snap(p, ms, playheadMs, ignoreId = id)) }
     fun trimStart(id: String, d: Long) = commit("trimS") { TimelineOps.trimStart(it, id, d) }
     fun trimEnd(id: String, d: Long) = commit("trimE") { TimelineOps.trimEnd(it, id, d) }
+
+    // ---------- layer ----------
+    fun addShape(shape: String) {
+        val c = Clip(track = TrackType.SHAPE, shape = shape, name = shape, startMs = playheadMs, srcOutMs = 3000, textColor = 0xFF3B82F6.toInt())
+        commit { TimelineOps.add(it, c) }; selectedId = c.id
+    }
+
+    /** Gambar sebagai layer overlay (PiP gambar) di atas video. */
+    fun addOverlayImages(uris: List<Uri>) = viewModelScope.launch {
+        val clips = withContext(Dispatchers.IO) { uris.map { MediaUtil.toClip(app, it) } }
+        var skipped = false
+        clips.forEach { c0 ->
+            if (!c0.isImage) { skipped = true; return@forEach }
+            val c = c0.copy(track = TrackType.OVERLAY, startMs = playheadMs, srcInMs = 0, srcOutMs = 3000, srcLenMs = 0, shapeW = 0.4f, shapeH = 0.4f)
+            commit { TimelineOps.add(it, c) }; selectedId = c.id
+        }
+        if (skipped) say(tr("Overlay hanya mendukung gambar", "Overlay supports images only"))
+    }
+
+    /** Gizmo preview: ubah beberapa properti sekaligus (auto-keyframe bila properti sudah di-keyframe). */
+    fun setProps(id: String, vals: Map<String, Float>) = update(id, "gizmo") { cl ->
+        var c2 = cl
+        vals.forEach { (key, v) ->
+            if (c2.keyframes[key].isNullOrEmpty()) c2 = setBase(c2, key, v)
+            else {
+                val t = (playheadMs - cl.startMs).coerceIn(0, cl.durMs)
+                val old = KeyframeEngine.nearest(c2.keyframes[key], t, 40)
+                val kf = (old ?: Keyframe(t, v)).copy(v = v, t = old?.t ?: t)
+                c2 = c2.copy(keyframes = c2.keyframes + (key to KeyframeEngine.upsert(c2.keyframes[key], kf)))
+            }
+        }
+        c2
+    }
+
+    /** Graph editor: pindahkan keyframe (waktu & nilai). */
+    fun moveKeyframe(id: String, key: String, oldT: Long, newT: Long, newV: Float) = update(id, "kfdrag") { cl ->
+        val list = cl.keyframes[key]
+        val k = list?.firstOrNull { it.t == oldT }
+        if (list == null || k == null) cl
+        else {
+            val rest = list.filter { it.t != oldT && it.t != newT }
+            cl.copy(keyframes = cl.keyframes + (key to (rest + k.copy(t = newT, v = newV)).sortedBy { it.t }))
+        }
+    }
 
     /** Geser teks/stiker langsung di preview (dx, dy dalam satuan -1..1). */
     fun nudge(id: String, dx: Float, dy: Float) {

@@ -11,8 +11,8 @@ android {
         applicationId = "com.jayden.edit"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "3.0.0"
+        versionCode = 3
+        versionName = "3.3.0"
     }
     buildTypes {
         release {
@@ -55,4 +55,9 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.7.7")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("com.google.guava:guava:33.0.0-android")
+
+    // Login Google (Credential Manager)
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 }

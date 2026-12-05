@@ -58,7 +58,7 @@ class ProjectRepository(private val ctx: Context) {
             first?.uri, first?.isImage ?: false, TimelineOps.totalMs(np)))
     }
 
-    suspend fun load(id: String): Project? = dao.get(id)?.let { AppJson.decodeFromString<Project>(it.json) }
+    suspend fun load(id: String): Project? = dao.get(id)?.let { TimelineOps.normalize(AppJson.decodeFromString<Project>(it.json)) }
 
     suspend fun duplicate(id: String) {
         val p = load(id) ?: return
@@ -101,6 +101,11 @@ object Prefs {
     var favFx by mutableStateOf(setOf<String>())
     var favAssets by mutableStateOf(setOf<String>())
     var assets by mutableStateOf(listOf<String>()) // "type|uri|name"
+    var accProvider by mutableStateOf("")   // "", "google", "tiktok"
+    var accName by mutableStateOf("")
+    var accEmail by mutableStateOf("")
+    var accAvatar by mutableStateOf("")
+    var loginSkipped by mutableStateOf(false)
     var inbox by mutableStateOf(listOf<String>())   // pesan terbaru di depan
 
     fun init(ctx: Context) {
@@ -111,13 +116,16 @@ object Prefs {
         onboarded = sp.getBoolean("ob", false)
         favFx = sp.getStringSet("favFx", emptySet())!!.toSet(); favAssets = sp.getStringSet("favAs", emptySet())!!.toSet()
         assets = sp.getStringSet("assets", emptySet())!!.toList()
+        accProvider = sp.getString("accP", "")!!; accName = sp.getString("accN", "")!!
+        accEmail = sp.getString("accE", "")!!; accAvatar = sp.getString("accA", "")!!; loginSkipped = sp.getBoolean("skipLogin", false)
         inbox = sp.getString("inbox", "")!!.split("\n").filter { it.isNotBlank() }
     }
     fun addInbox(msg: String) { inbox = (listOf(msg.replace("\n", " ")) + inbox).take(30); save() }
     fun save() = sp.edit().putString("lang", lang).putBoolean("amoled", amoled).putInt("pq", previewQuality)
         .putInt("eh", exportHeight).putInt("ef", exportFps).putInt("as", autosaveSec).putBoolean("nt", notifications)
         .putBoolean("pr", premium).putBoolean("ob", onboarded).putStringSet("favFx", favFx).putStringSet("favAs", favAssets)
-        .putStringSet("assets", assets.toSet()).putString("inbox", inbox.joinToString("\n")).apply()
+        .putStringSet("assets", assets.toSet()).putString("inbox", inbox.joinToString("\n"))
+        .putString("accP", accProvider).putString("accN", accName).putString("accE", accEmail).putString("accA", accAvatar).putBoolean("skipLogin", loginSkipped).apply()
 }
 
 fun tr(id: String, en: String) = if (Prefs.lang == "id") id else en

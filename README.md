@@ -18,8 +18,27 @@ filter, transisi, potong di beat, undo/redo, autosave + simpan saat keluar. Asse
 Beranda: cari, duplikat, rename, hapus (konfirmasi), backup `.jedit` (pilih lokasi), impor. Inbox mencatat hasil ekspor.
 Ekspor: MP4 H.264/H.265, watermark, notifikasi selesai, simpan ke Galeri, putar/bagikan.
 
+## Layer & animasi ala editor motion (v3.3)
+- **Layer baru**: Shape (kotak/lingkaran/segitiga/bintang, warna, ukuran, sudut) dan Gambar overlay (PiP gambar), tab **Layer**.
+  Keduanya punya posisi/skala/rotasi/opacity + keyframe, dan ikut diekspor (urutan z: overlay -> shape -> teks).
+- **Gizmo di preview**: pilih layer lalu geser (posisi), cubit (skala), dua jari memutar (rotasi). Jika properti sudah
+  punya keyframe, gerakan otomatis membuat/menggeser keyframe di playhead (auto-keyframe).
+- **Graph editor keyframe**: seret titik untuk mengubah waktu dan nilai; easing linear/ease/bezier.
+- Project lama otomatis dimigrasi (track Shape/Overlay ditambahkan saat dibuka).
+
+## Login Google & TikTok (v3.2)
+Layar Login muncul setelah onboarding (bisa dilewati); akun tampil & bisa keluar di tab Profil.
+**Wajib diisi dulu di `data/AuthConfig.kt`** — tanpa itu tombol hanya menampilkan petunjuk.
+- **Google**: buat OAuth client "Web application" (isi `GOOGLE_WEB_CLIENT_ID`) + client "Android"
+  (package `com.jayden.edit` + SHA-1 keystore build; APK release memakai debug key, jadi pakai SHA-1 debug).
+- **TikTok**: daftarkan app di developers.tiktok.com (Login Kit, scope `user.info.basic`), isi `TIKTOK_CLIENT_KEY`,
+  `TIKTOK_REDIRECT_URI` (https), dan `TIKTOK_BACKEND_URL`. Penukaran `code` -> profil butuh client secret, jadi dilakukan
+  di server Anda: lihat `backend-example/server.js`. Aplikasi menerima hasil lewat deep link `jaydenedit://auth/tiktok`.
+- Belum diuji (tanpa kredensial & compiler). Login hanya menyimpan profil lokal; belum ada sinkronisasi cloud.
+
 ## Keterbatasan (jujur)
 - **Belum pernah dikompilasi oleh pembuatnya** — kirim error build jika ada.
+- Overlay hanya gambar/shape (belum video PiP). Belum ada blending mode, masking, chroma key, shape vektor bebas/pen tool.
 - Belum ada: reverse video, stabilisasi, chroma key, masking, blending mode, background removal, noise reduction, EQ,
   track overlay/PiP, FPS video custom saat export (mengikuti sumber).
 - Audio export berurutan (offset awal/gap belum didukung) dan dipotong sesuai durasi video.
