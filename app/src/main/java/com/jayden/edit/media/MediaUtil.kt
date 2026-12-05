@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.util.LruCache
 import com.jayden.edit.model.Clip
 import com.jayden.edit.model.TrackType
@@ -22,7 +23,7 @@ object MediaUtil {
 
     fun probe(ctx: Context, uri: Uri): Info {
         val type = ctx.contentResolver.getType(uri) ?: ""
-        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "media"
+        val name = displayName(ctx, uri)
         if (type.startsWith("image/")) {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) }
@@ -38,6 +39,28 @@ object MediaUtil {
             if (rot == 90 || rot == 270) { val t = w; w = h; h = t }
             Info(false, type.startsWith("audio/") || w == 0, dur, w, h, name)
         } catch (e: Exception) { Info(false, type.startsWith("audio/"), 3000, 0, 0, name) } finally { mr.release() }
+    }
+
+    /** Nama file asli (DISPLAY_NAME) bila tersedia. */
+    fun displayName(ctx: Context, uri: Uri): String {
+        runCatching {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (i >= 0) c.getString(i)?.let { return it }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "media"
+    }
+
+    /** MIME gambar untuk Media3 (wajib agar gambar dikenali, termasuk URI file:// hasil Freeze Frame). */
+    fun imageMime(ctx: Context, uri: String): String {
+        val fromResolver = runCatching { ctx.contentResolver.getType(Uri.parse(uri)) }.getOrNull()
+        if (fromResolver != null && fromResolver.startsWith("image/")) return fromResolver
+        return when (uri.substringAfterLast('.', "").lowercase()) {
+            "png" -> "image/png"; "webp" -> "image/webp"; "gif" -> "image/gif"; "bmp" -> "image/bmp"; else -> "image/jpeg"
+        }
     }
 
     fun toClip(ctx: Context, uri: Uri): Clip {

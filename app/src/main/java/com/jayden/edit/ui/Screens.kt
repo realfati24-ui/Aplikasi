@@ -1,7 +1,16 @@
 @file:OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 package com.jayden.edit.ui
 
+import android.Manifest
+import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -107,7 +116,13 @@ fun MainTabs(vm: MainVM, openEditor: (String) -> Unit, go: (String) -> Unit) {
         if (uris.isNotEmpty()) vm.create(uris, pendingTemplate) { openEditor(it) }
         pendingTemplate = null
     }
-    fun createNew(t: Template? = null) { pendingTemplate = t; picker.launch(arrayOf("video/*", "image/*", "audio/*")) }
+    fun createNew(t: Template? = null) {
+        if (t != null && t.premium && !Prefs.premium) {
+            vm.say(tr("Template Premium — aktifkan Premium (demo) dulu", "Premium template — enable Premium (demo) first")); go("premium"); return
+        }
+        pendingTemplate = t; picker.launch(arrayOf("video/*", "image/*", "audio/*"))
+    }
+    BackHandler(enabled = tab != 0) { tab = 0 }
 
     Scaffold(containerColor = JColors.bg, bottomBar = {
         NavigationBar(containerColor = JColors.Navy2) {
@@ -151,8 +166,20 @@ fun HomeTab(vm: MainVM, createNew: (Template?) -> Unit, openEditor: (String) -> 
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
-        u?.let { scope.launch { val ok = ctx.contentResolver.openInputStream(it)?.bufferedReader()?.readText()?.let { j -> vm.repo.importJson(j) } ?: false
-            vm.say(if (ok) tr("Project diimpor", "Project imported") else tr("File tidak valid", "Invalid file")) } }
+        if (u != null) scope.launch {
+            val json = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(u)?.bufferedReader()?.readText() }.getOrNull() }
+            val ok = json?.let { vm.repo.importJson(it) } ?: false
+            vm.say(if (ok) tr("Project diimpor", "Project imported") else tr("File tidak valid", "Invalid file"))
+        }
+    }
+    var backupFor by remember { mutableStateOf<ProjectEntity?>(null) }
+    var deleteFor by remember { mutableStateOf<ProjectEntity?>(null) }
+    val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { u ->
+        val e = backupFor; backupFor = null
+        if (u != null && e != null) scope.launch(Dispatchers.IO) {
+            val ok = runCatching { ctx.contentResolver.openOutputStream(u)?.use { it.write(e.json.toByteArray()) } != null }.getOrDefault(false)
+            vm.say(if (ok) tr("Backup tersimpan", "Backup saved") else tr("Gagal menyimpan backup", "Backup failed"))
+        }
     }
     val shown = projects.filter { it.name.contains(q, true) }
 
@@ -206,13 +233,20 @@ fun HomeTab(vm: MainVM, createNew: (Template?) -> Unit, openEditor: (String) -> 
                     DropdownMenu(menuFor == p.id, { menuFor = null }) {
                         DropdownMenuItem({ Text(tr("Ganti nama", "Rename")) }, { renameFor = p; menuFor = null })
                         DropdownMenuItem({ Text(tr("Duplikat", "Duplicate")) }, { scope.launch { vm.repo.duplicate(p.id) }; menuFor = null })
-                        DropdownMenuItem({ Text(tr("Backup (.jedit)", "Backup (.jedit)")) }, { scope.launch {
-                            vm.repo.exportFile(p.id)?.let { vm.say(tr("Disimpan: ", "Saved: ") + it.absolutePath) } }; menuFor = null })
-                        DropdownMenuItem({ Text(tr("Hapus", "Delete")) }, { scope.launch { vm.repo.delete(p.id) }; menuFor = null })
+                        DropdownMenuItem({ Text(tr("Backup (.jedit)", "Backup (.jedit)")) }, {
+                            backupFor = p; menuFor = null
+                            backupPicker.launch(p.name.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".jedit") })
+                        DropdownMenuItem({ Text(tr("Hapus", "Delete")) }, { deleteFor = p; menuFor = null })
                     }
                 }
             }
         }
+    }
+    deleteFor?.let { p ->
+        AlertDialog(onDismissRequest = { deleteFor = null }, title = { Text(tr("Hapus project?", "Delete project?")) },
+            text = { Text(p.name) },
+            confirmButton = { TextButton({ scope.launch { vm.repo.delete(p.id) }; deleteFor = null }) { Text(tr("Hapus", "Delete")) } },
+            dismissButton = { TextButton({ deleteFor = null }) { Text(tr("Batal", "Cancel")) } })
     }
     renameFor?.let { p ->
         var n by remember { mutableStateOf(p.name) }
@@ -245,10 +279,21 @@ fun TemplatesTab(createNew: (Template?) -> Unit) {
     }
 }
 
-@Composable fun InboxTab() = Column(Modifier.fillMaxSize().padding(16.dp)) {
-    Text("Inbox", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-    listOf(tr("Selamat datang di Jayden Edit v3.0!", "Welcome to Jayden Edit v3.0!"), tr("Tips: tahan klip lalu geser untuk memindahkan.", "Tip: long-press a clip then drag to move it.")).forEach {
-        Text(it, color = JColors.Text, modifier = Modifier.fillMaxWidth().padding(top = 10.dp).glass(14).padding(14.dp)) }
+@Composable
+fun InboxTab() {
+    val msgs = Prefs.inbox + listOf(
+        tr("Selamat datang di Jayden Edit v3.0!", "Welcome to Jayden Edit v3.0!"),
+        tr("Tips: tahan klip lalu geser untuk memindahkan.", "Tip: long-press a clip then drag to move it.")
+    )
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Inbox", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (Prefs.inbox.isNotEmpty()) TextButton({ Prefs.inbox = emptyList(); Prefs.save() }) { Text(tr("Hapus semua", "Clear all"), color = JColors.Cyan) }
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 8.dp)) {
+            items(msgs) { m -> Text(m, color = JColors.Text, modifier = Modifier.fillMaxWidth().glass(14).padding(14.dp)) }
+        }
+    }
 }
 
 @Composable fun ProfileTab(go: (String) -> Unit) = Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -311,9 +356,13 @@ fun AssetScreen(onBack: () -> Unit) {
         OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(tr("Cari asset", "Search assets")) }, leadingIcon = { Icon(Icons.Filled.Search, null) })
         Row(Modifier.padding(vertical = 8.dp)) { tabs.forEach { (k, l) -> JChip(l, tab == k) { tab = k } } }
         if (tab == "sticker") {
-            LazyVerticalGrid(GridCells.Fixed(6)) { items(EMOJIS.filter { q.isEmpty() }) { e -> Text(e, fontSize = 30.sp, modifier = Modifier.padding(8.dp)) } }
+            Text(tr("Ketuk untuk favorit (★ tampil di awal tab Stiker)", "Tap to favorite (★ shown first in Sticker tab)"), color = JColors.Muted, fontSize = 11.sp)
+            LazyVerticalGrid(GridCells.Fixed(6)) { items(EMOJIS) { e ->
+                val k = "emoji|$e"; val fav = k in Prefs.favAssets
+                Text((if (fav) "★" else "") + e, fontSize = 28.sp, modifier = Modifier.padding(8.dp).clickable { Prefs.favAssets = if (fav) Prefs.favAssets - k else Prefs.favAssets + k; Prefs.save() })
+            } }
         } else {
-            val list = Prefs.assets.filter { it.startsWith("$tab|") && it.contains(q, true) }
+            val list = Prefs.assets.filter { it.startsWith("$tab|") && it.contains(q, true) }.sortedByDescending { it in Prefs.favAssets }
             if (list.isEmpty()) Text(tr("Belum ada asset. Impor lewat tombol +.", "No assets yet. Import with +."), color = JColors.Muted)
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(list) { a ->
@@ -339,6 +388,7 @@ val EMOJIS: List<String> = "🔥 ✨ ⭐ 💥 🎵 🎬 ❤️ 😍 😂 😎 �
 fun SettingsScreen(onBack: () -> Unit, openPremium: () -> Unit) {
     val ctx = LocalContext.current
     var cacheMb by remember { mutableStateOf(dirSize(ctx.cacheDir) / 1_000_000) }
+    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) { Prefs.notifications = false; Prefs.save() } }
     @Composable fun <T> Opt(title: String, cur: T, opts: List<T>, label: (T) -> String, set: (T) -> Unit) {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, color = Color.White, modifier = Modifier.weight(1f))
@@ -359,7 +409,11 @@ fun SettingsScreen(onBack: () -> Unit, openPremium: () -> Unit) {
             Opt("Autosave", Prefs.autosaveSec, listOf(15, 30, 60, 120), { "${it}s" }) { Prefs.autosaveSec = it }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("Notifikasi", "Notifications"), color = Color.White, modifier = Modifier.weight(1f))
-                Switch(Prefs.notifications, { Prefs.notifications = it; Prefs.save() })
+                Switch(Prefs.notifications, { on ->
+                    Prefs.notifications = on; Prefs.save()
+                    if (on && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                        notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+                })
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -401,9 +455,10 @@ fun PremiumScreen(onBack: () -> Unit) {
 // ---------------- Export ----------------
 @OptIn(UnstableApi::class)
 @Composable
-fun ExportScreen(vm: MainVM, onBack: () -> Unit) {
+fun ExportScreen(vm: MainVM, onBack: () -> Unit, openPremium: () -> Unit) {
     val ctx = LocalContext.current
-    val p = vm.project ?: run { onBack(); return }
+    val p = vm.project
+    if (p == null) { LaunchedEffect(Unit) { onBack() }; return }
     var height by remember { mutableIntStateOf(Prefs.exportHeight) }
     var fps by remember { mutableIntStateOf(Prefs.exportFps) }
     var mbps by remember { mutableFloatStateOf(if (Prefs.exportHeight >= 2160) 30f else if (Prefs.exportHeight >= 1080) 12f else 6f) }
@@ -413,9 +468,41 @@ fun ExportScreen(vm: MainVM, onBack: () -> Unit) {
     var result by remember { mutableStateOf<Uri?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     val engine = remember { ExportEngine(ctx) }
-    val s = ExportEngine.Settings(height, fps, (mbps * 1_000_000).toInt(), wm)
+    val s = ExportEngine.Settings(height, fps, (mbps * 1_000_000).toInt(), wm || !Prefs.premium)
     val total = TimelineOps.totalMs(p)
     val scope = rememberCoroutineScope()
+
+    BackHandler(enabled = busy) { }
+    DisposableEffect(Unit) {
+        val w = (ctx as? Activity)?.window
+        w?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { w?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); engine.cancel() }
+    }
+    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (Prefs.notifications && !Notifier.hasPermission(ctx)) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    fun doExport() {
+        scope.launch { vm.save() }
+        busy = true; err = null; result = null; progress = 0
+        engine.start(p, s, { progress = it }) { file, e ->
+            if (file == null) { busy = false; err = e ?: "Export error"; return@start }
+            scope.launch {
+                val name = p.name.replace(" ", "_") + "_" + System.currentTimeMillis() / 1000
+                val uri = withContext(Dispatchers.IO) { runCatching { MediaUtil.saveToGallery(ctx, file, name) }.getOrNull().also { file.delete() } }
+                busy = false
+                if (uri != null) {
+                    result = uri
+                    val msg = tr("Ekspor selesai: ", "Export finished: ") + p.name
+                    Prefs.addInbox(msg); Notifier.notify(ctx, "Jayden Edit", msg)
+                } else err = tr("Gagal menyimpan ke Galeri", "Failed to save to Gallery")
+            }
+        }
+    }
+    val storagePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) doExport() else err = tr("Izin penyimpanan diperlukan", "Storage permission is required")
+    }
 
     Column(Modifier.screenBg().statusBarsPadding().padding(16.dp).verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -424,36 +511,39 @@ fun ExportScreen(vm: MainVM, onBack: () -> Unit) {
         }
         Column(Modifier.fillMaxWidth().glass(16).padding(14.dp)) {
             Text(tr("Resolusi", "Resolution"), color = JColors.Muted)
-            LazyRow { items(listOf(480, 720, 1080, 1440, 2160)) { h -> JChip(when (h) { 720 -> "720p HD"; 1080 -> "1080p FHD"; 1440 -> "2K"; 2160 -> "4K"; else -> "${h}p" }, h == height) { height = h } } }
+            LazyRow { items(listOf(480, 720, 1080, 1440, 2160)) { h -> JChip(when (h) { 720 -> "720p HD"; 1080 -> "1080p FHD"; 1440 -> "2K"; 2160 -> "4K ★"; else -> "${h}p" }, h == height) { height = h } } }
             Text("FPS", color = JColors.Muted, modifier = Modifier.padding(top = 8.dp))
             Row { listOf(24, 30, 60).forEach { JChip("$it", it == fps) { fps = it } } }
+            Text(tr("FPS berlaku penuh untuk klip gambar; video mengikuti frame rate sumber.", "FPS fully applies to image clips; video follows the source frame rate."), color = JColors.Muted, fontSize = 11.sp)
             LabeledSlider("Bitrate", mbps, 1f..60f, { mbps = it }) { "%.0f Mbps".format(it) }
             Text(tr("Format: MP4 (H.264; H.265 untuk 4K)", "Format: MP4 (H.264; H.265 for 4K)"), color = JColors.Muted, fontSize = 12.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("Ekspor dengan Watermark", "Export with Watermark"), color = Color.White, modifier = Modifier.weight(1f))
-                Switch(wm, { wm = it })
+                Switch(wm || !Prefs.premium, { wm = it }, enabled = Prefs.premium && !busy)
             }
+            if (!Prefs.premium) Text(tr("Hilangkan watermark & 4K dengan Premium.", "Remove watermark & unlock 4K with Premium."), color = JColors.Gold, fontSize = 11.sp)
         }
         val mb = ExportEngine.estimateBytes(total, s) / 1_000_000.0
         Text(tr("Estimasi ukuran: ", "Estimated size: ") + "%.1f MB • ".format(mb) + "%d:%02d".format(total / 60000, total / 1000 % 60), color = JColors.Cyan, modifier = Modifier.padding(vertical = 10.dp))
         if (busy) {
             LinearProgressIndicator({ progress / 100f }, Modifier.fillMaxWidth().clip(CircleShape), color = JColors.Cyan)
             Text("$progress%", color = Color.White, modifier = Modifier.padding(vertical = 6.dp))
+            Text(tr("Jangan tutup aplikasi selama ekspor berjalan.", "Keep the app open while exporting."), color = JColors.Muted, fontSize = 11.sp)
             GradientButton(tr("Batalkan", "Cancel"), { engine.cancel(); busy = false }, Modifier.fillMaxWidth())
         } else {
             GradientButton(tr("Ekspor Sekarang", "Export Now"), {
-                scope.launch { vm.save() }
-                busy = true; err = null; result = null; progress = 0
-                engine.start(p, s, { progress = it }) { file, e ->
-                    busy = false
-                    if (file != null) { result = MediaUtil.saveToGallery(ctx, file, p.name.replace(" ", "_") + "_" + System.currentTimeMillis() / 1000); file.delete() }
-                    else err = e
-                }
+                if (height >= 2160 && !Prefs.premium) { vm.say(tr("Ekspor 4K khusus Premium", "4K export is Premium only")); openPremium() }
+                else if (Build.VERSION.SDK_INT < 29 && ContextCompat.checkSelfPermission(ctx, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
+                    storagePerm.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                else doExport()
             }, Modifier.fillMaxWidth())
         }
         err?.let { Text(it, color = Color(0xFFFF6B6B), modifier = Modifier.padding(top = 8.dp)) }
         result?.let { u ->
             Text(tr("Tersimpan di Galeri ✓", "Saved to Gallery ✓"), color = JColors.Cyan, modifier = Modifier.padding(top = 10.dp))
+            GradientButton(tr("Putar", "Play"), {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW).apply { setDataAndType(u, "video/mp4"); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) })
+            }, Modifier.fillMaxWidth().padding(top = 6.dp))
             GradientButton(tr("Bagikan", "Share"), {
                 ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "video/mp4"; putExtra(Intent.EXTRA_STREAM, u); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }, "Share"))
             }, Modifier.fillMaxWidth().padding(top = 6.dp))

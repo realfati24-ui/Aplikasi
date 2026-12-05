@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainVM(app: Application) : AndroidViewModel(app) {
+class MainVM(private val app: Application) : AndroidViewModel(app) {
     val repo = ProjectRepository(app)
     val projects = repo.all().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -30,6 +30,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     val toast = MutableSharedFlow<String>(extraBufferCapacity = 8)
     var kfClipboard: List<Keyframe> = emptyList()
 
+    private val beatCache = HashMap<String, List<Long>>()
     private val undo = ArrayDeque<Project>()
     private val redo = ArrayDeque<Project>()
     private var dirty = false
@@ -53,7 +54,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun create(uris: List<Uri>, template: Template? = null, onReady: (String) -> Unit) = viewModelScope.launch {
-        val clips = withContext(Dispatchers.IO) { uris.map { MediaUtil.toClip(getApplication(), it) } }
+        val clips = withContext(Dispatchers.IO) { uris.map { MediaUtil.toClip(app, it) } }
         val n = projects.value.size + 1
         val name = template?.let { tr(it.id, it.en) + " $n" } ?: "Project %03d".format(n)
         var p = if (template != null) Templates.build(template, clips, name) else {
@@ -61,7 +62,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
             clips.forEach { q = TimelineOps.add(q, it) }; q
         }
         val firstVideo = withContext(Dispatchers.IO) {
-            clips.firstOrNull { it.track == TrackType.VIDEO }?.let { MediaUtil.probe(getApplication(), Uri.parse(it.uri)) }
+            clips.firstOrNull { it.track == TrackType.VIDEO }?.let { MediaUtil.probe(app, Uri.parse(it.uri)) }
         }
         if (template == null && firstVideo != null && firstVideo.w > 0)
             p = if (firstVideo.h > firstVideo.w) p.copy(aspectW = 9, aspectH = 16) else p.copy(aspectW = 16, aspectH = 9)
@@ -71,6 +72,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     suspend fun save() {
         project?.let { repo.save(it); dirty = false }
     }
+    fun saveQuiet() { if (project != null) viewModelScope.launch { save() } }
     fun saveNow() = viewModelScope.launch { save(); say(tr("Project disimpan", "Project saved")) }
 
     // ---------- edit core ----------
@@ -91,7 +93,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     fun updateSel(key: String? = null, f: (Clip) -> Clip) { selectedId?.let { update(it, key, f) } }
 
     fun addMedia(uris: List<Uri>) = viewModelScope.launch {
-        val clips = withContext(Dispatchers.IO) { uris.map { MediaUtil.toClip(getApplication(), it) } }
+        val clips = withContext(Dispatchers.IO) { uris.map { MediaUtil.toClip(app, it) } }
         clips.forEach { c0 ->
             val c = if (c0.track == TrackType.AUDIO) c0.copy(startMs = playheadMs) else c0
             commit { TimelineOps.add(it, c) }
@@ -99,11 +101,18 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Hitung waveform + beat; hasil beat disimpan ke klip tanpa masuk riwayat undo. */
     fun analyze(c: Clip) = viewModelScope.launch {
-        if (waves.containsKey(c.uri)) return@launch
-        val r = AudioAnalyzer.analyze(getApplication(), Uri.parse(c.uri))
-        waves[c.uri] = r.waveform
-        if (c.beats.isEmpty()) project?.let { p -> if (TimelineOps.find(p, c.id) != null) update(c.id) { it.copy(beats = r.beatsMs) } }
+        val cached = beatCache[c.uri]
+        val beats: List<Long> = if (cached != null && waves.containsKey(c.uri)) cached else {
+            val r = AudioAnalyzer.analyze(app, Uri.parse(c.uri))
+            waves[c.uri] = r.waveform; beatCache[c.uri] = r.beatsMs; r.beatsMs
+        }
+        val p = project ?: return@launch
+        val cur = TimelineOps.find(p, c.id) ?: return@launch
+        if (cur.beats.isEmpty() && beats.isNotEmpty()) {
+            project = TimelineOps.update(p, c.id) { it.copy(beats = beats) }; dirty = true
+        }
     }
 
     fun addText(text: String) {
@@ -115,29 +124,67 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         commit { TimelineOps.add(it, c) }; selectedId = c.id
     }
 
-    fun split() { val id = selectedId ?: return; commit { TimelineOps.split(it, id, playheadMs) } }
+    private fun insideSelected(): Clip? {
+        val c = selected ?: return null
+        if (playheadMs <= c.startMs + 50 || playheadMs >= c.endMs - 50) {
+            say(tr("Letakkan playhead di dalam klip terpilih", "Place the playhead inside the selected clip")); return null
+        }
+        return c
+    }
+
+    fun split() { val c = insideSelected() ?: return; commit { TimelineOps.split(it, c.id, playheadMs) } }
+
+    /** Potong bagian kiri (keepRight=true) atau kanan (keepRight=false) dari playhead. */
+    fun trimToPlayhead(keepRight: Boolean) {
+        val c = insideSelected() ?: return
+        val cur = project ?: return
+        val s = TimelineOps.split(cur, c.id, playheadMs)
+        val list = TimelineOps.clips(s, c.track)
+        val i = list.indexOfFirst { it.id == c.id }
+        val right = list.getOrNull(i + 1) ?: return
+        commit { TimelineOps.remove(s, if (keepRight) c.id else right.id) }
+        selectedId = if (keepRight) right.id else c.id
+    }
+
     fun delete() { val id = selectedId ?: return; commit { TimelineOps.remove(it, id) }; selectedId = null }
     fun duplicate() { val id = selectedId ?: return; commit { TimelineOps.duplicate(it, id) } }
     fun moveClip(id: String, ms: Long) = commit { p -> TimelineOps.move(p, id, TimelineOps.snap(p, ms, playheadMs, ignoreId = id)) }
     fun trimStart(id: String, d: Long) = commit("trimS") { TimelineOps.trimStart(it, id, d) }
     fun trimEnd(id: String, d: Long) = commit("trimE") { TimelineOps.trimEnd(it, id, d) }
 
+    /** Geser teks/stiker langsung di preview (dx, dy dalam satuan -1..1). */
+    fun nudge(id: String, dx: Float, dy: Float) {
+        val p = project ?: return
+        val c = TimelineOps.find(p, id) ?: return
+        if (!c.keyframes["posX"].isNullOrEmpty() || !c.keyframes["posY"].isNullOrEmpty()) return
+        update(id, "drag") { it.copy(posX = (it.posX + dx).coerceIn(-1.5f, 1.5f), posY = (it.posY + dy).coerceIn(-1.5f, 1.5f)) }
+    }
+
     fun freezeFrame() {
         val c = selected ?: return
         if (c.track != TrackType.VIDEO || c.isImage) { say(tr("Pilih klip video", "Select a video clip")); return }
+        if (insideSelected() == null) return
+        val at = playheadMs
         viewModelScope.launch {
-            val srcMs = c.srcInMs + ((playheadMs - c.startMs) * c.speed).toLong()
-            val uri = withContext(Dispatchers.IO) { MediaUtil.extractFrame(getApplication(), c.uri, srcMs) }
+            val srcMs = c.srcInMs + ((at - c.startMs) * c.speed).toLong()
+            val uri = withContext(Dispatchers.IO) { MediaUtil.extractFrame(app, c.uri, srcMs) }
             if (uri == null) { say("Gagal / Failed"); return@launch }
-            commit { p ->
-                val s = TimelineOps.split(p, c.id, playheadMs)
-                val right = TimelineOps.main(s).firstOrNull { it.startMs >= playheadMs && it.id != c.id } ?: return@commit s
-                val frozen = Clip(track = TrackType.VIDEO, uri = uri, name = "Freeze", isImage = true, srcOutMs = 2000)
-                val list = TimelineOps.main(s).toMutableList()
-                list.add(list.indexOfFirst { it.id == right.id }, frozen)
-                s.copy(tracks = s.tracks.map { if (it.type == TrackType.VIDEO) it.copy(clips = list) else it }).let { TimelineOps.update(it, frozen.id) { f -> f } }
-            }
+            val frozen = Clip(track = TrackType.VIDEO, uri = uri, name = "Freeze", isImage = true, srcOutMs = 2000)
+            commit { p -> TimelineOps.insertAfter(TimelineOps.split(p, c.id, at), c.id, frozen) }
         }
+    }
+
+    /** Pisahkan suara klip video ke track audio (klip video di-mute). */
+    fun detachAudio() {
+        val c = selected ?: return
+        if (c.track != TrackType.VIDEO || c.isImage) { say(tr("Pilih klip video", "Select a video clip")); return }
+        val a = Clip(
+            track = TrackType.AUDIO, uri = c.uri, name = "♪ " + c.name, srcLenMs = c.srcLenMs, startMs = c.startMs,
+            srcInMs = c.srcInMs, srcOutMs = c.srcOutMs, speed = c.speed, pitch = c.pitch, volume = c.volume
+        )
+        commit { p -> TimelineOps.add(TimelineOps.update(p, c.id) { it.copy(muted = true) }, a) }
+        analyze(a)
+        say(tr("Audio dipisahkan ke track Audio", "Audio detached to the Audio track"))
     }
 
     /** Potong track video pada setiap beat dari klip audio terpilih. */
@@ -197,13 +244,17 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     }
     fun copyKeyframes(c: Clip, key: String) { kfClipboard = c.keyframes[key] ?: emptyList(); say(tr("Keyframe disalin", "Keyframes copied")) }
     fun pasteKeyframes(c: Clip, key: String) {
-        if (kfClipboard.isEmpty()) return
+        if (kfClipboard.isEmpty()) { say(tr("Clipboard keyframe kosong", "Keyframe clipboard is empty")); return }
         val off = (playheadMs - c.startMs) - kfClipboard.first().t
         update(c.id) { cl -> cl.copy(keyframes = cl.keyframes + (key to kfClipboard.map { it.copy(t = (it.t + off).coerceAtLeast(0)) })) }
     }
 
     // ---------- effects / transitions ----------
-    fun addFx(type: String) { val c = selected ?: return; if (c.track == TrackType.VIDEO) update(c.id) { it.copy(effects = it.effects + Fx(type = type)) } }
+    fun addFx(type: String) {
+        val c = selected
+        if (c == null || c.track != TrackType.VIDEO) { say(tr("Pilih klip video untuk menerapkan efek", "Select a video clip to apply effects")); return }
+        update(c.id) { it.copy(effects = it.effects + Fx(type = type)) }
+    }
     fun removeFx(fxId: String) = updateSel { c -> c.copy(effects = c.effects.filter { it.id != fxId }, keyframes = c.keyframes - ("fx:$fxId")) }
 
     /** Transition di sambungan klip terpilih -> klip berikutnya. */

@@ -31,6 +31,7 @@ data class Clip(
     val srcInMs: Long = 0,
     val srcOutMs: Long = 3000,
     val speed: Float = 1f,
+    val pitch: Float = 1f,
     val volume: Float = 1f,
     val fadeInMs: Long = 0,
     val fadeOutMs: Long = 0,

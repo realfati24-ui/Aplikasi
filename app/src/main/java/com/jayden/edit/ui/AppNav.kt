@@ -22,7 +22,7 @@ fun AppNav(vm: MainVM) {
                 go = { nav.navigate(it) })
         }
         composable("editor") { EditorScreen(vm, onBack = { nav.popBackStack() }, onExport = { nav.navigate("export") }) }
-        composable("export") { ExportScreen(vm) { nav.popBackStack() } }
+        composable("export") { ExportScreen(vm, { nav.popBackStack() }, { nav.navigate("premium") }) }
         composable("effects") { EffectsCatalogScreen { nav.popBackStack() } }
         composable("assets") { AssetScreen { nav.popBackStack() } }
         composable("settings") { SettingsScreen({ nav.popBackStack() }, { nav.navigate("premium") }) }

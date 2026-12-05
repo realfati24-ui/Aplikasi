@@ -20,6 +20,10 @@ class Preview(private val ctx: Context) {
     private var items: List<Clip> = emptyList()
     private var sig: List<String> = emptyList()
     private var audioId: String? = null
+    private var fxKey: Clip? = null
+
+    /** Jam timeline (ms) yang dibaca thread GL agar keyframe/transisi akurat. Hanya ditulis dari thread UI. */
+    @Volatile var clockMs: Long = 0L
 
     init {
         player.addListener(object : Player.Listener {
@@ -30,11 +34,13 @@ class Preview(private val ctx: Context) {
     private fun mediaItem(c: Clip): MediaItem {
         val b = MediaItem.Builder().setUri(Uri.parse(c.uri)).setMediaId(c.id)
         if (c.isImage) {
-            ctx.contentResolver.getType(Uri.parse(c.uri))?.let { b.setMimeType(it) }
+            b.setMimeType(MediaUtil.imageMime(ctx, c.uri))
             b.setImageDurationMs(c.durMs)
-        } else b.setClippingConfiguration(
-            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.srcInMs).setEndPositionMs(c.srcOutMs).build()
-        )
+        } else {
+            b.setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.srcInMs).setEndPositionMs(c.srcOutMs).build()
+            )
+        }
         return b.build()
     }
 
@@ -42,33 +48,46 @@ class Preview(private val ctx: Context) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setMaxVideoSize(h * 16 / 9, h).build()
     }
 
-    fun load(p: Project) {
+    fun load(p: Project, atMs: Long) {
         val main = TimelineOps.main(p)
         val newSig = main.map { "${it.id}|${it.uri}|${it.srcInMs}|${it.srcOutMs}" }
-        val pos = positionMs()
         val rebuild = newSig != sig
         items = main
         if (rebuild) {
             sig = newSig
-            player.setMediaItems(main.map(::mediaItem)); player.prepare()
-            if (main.isNotEmpty()) seek(pos)
+            player.setMediaItems(main.map { mediaItem(it) }); player.prepare()
+            if (main.isNotEmpty()) seek(atMs)
         }
         applyFx(player.currentMediaItemIndex)
     }
 
+    /** Efek hanya dipasang ulang bila ada yang berubah (hindari re-init pipeline GL tiap tick slider). */
     private fun applyFx(i: Int) {
         val c = items.getOrNull(i) ?: return
-        player.setVideoEffects(ClipFx.build(c, export = false))
-        if (player.playbackParameters.speed != c.speed) player.playbackParameters = PlaybackParameters(c.speed)
+        val key = c.copy(volume = 1f, muted = false, fadeInMs = 0, fadeOutMs = 0, beats = emptyList(), name = "", pitch = 1f)
+        if (key != fxKey) {
+            fxKey = key
+            player.setVideoEffects(ClipFx.build(c, export = false, clock = { clockMs }))
+        }
+        val pp = player.playbackParameters
+        if (pp.speed != c.speed || pp.pitch != c.pitch) player.playbackParameters = PlaybackParameters(c.speed, c.pitch)
         player.volume = if (c.muted) 0f else c.volume.coerceIn(0f, 1f)
     }
 
+    /** Render ulang frame saat pause agar perubahan efek/keyframe langsung terlihat. */
+    fun refreshFrame() {
+        if (items.isNotEmpty() && !player.isPlaying) player.seekTo(player.currentMediaItemIndex, player.currentPosition)
+    }
+
     fun positionMs(): Long {
-        val c = items.getOrNull(player.currentMediaItemIndex) ?: return 0
-        return c.startMs + (player.currentPosition / c.speed).toLong()
+        val c = items.getOrNull(player.currentMediaItemIndex) ?: return clockMs
+        val v = c.startMs + (player.currentPosition / c.speed).toLong()
+        clockMs = v
+        return v
     }
 
     fun seek(ms: Long) {
+        clockMs = ms
         if (items.isEmpty()) return
         val i = items.indexOfFirst { ms >= it.startMs && ms < it.endMs }.let { if (it < 0) items.lastIndex else it }
         val c = items[i]
@@ -78,7 +97,7 @@ class Preview(private val ctx: Context) {
 
     fun play() { if (items.isNotEmpty()) player.play() }
     fun pause() { player.pause(); audio.pause() }
-    fun ended() = player.playbackState == Player.STATE_ENDED
+    fun ended() = items.isNotEmpty() && player.playbackState == Player.STATE_ENDED
 
     fun syncAudio(p: Project, ms: Long, playing: Boolean) {
         val c = TimelineOps.clips(p, TrackType.AUDIO).firstOrNull { ms >= it.startMs && ms < it.endMs }
@@ -86,9 +105,10 @@ class Preview(private val ctx: Context) {
         if (audioId != c.id) {
             audioId = c.id
             audio.setMediaItem(mediaItem(c)); audio.prepare()
-            audio.seekTo(((ms - c.startMs) * c.speed).toLong())
+            audio.seekTo(((ms - c.startMs) * c.speed).toLong().coerceAtLeast(0))
         }
-        if (audio.playbackParameters.speed != c.speed) audio.playbackParameters = PlaybackParameters(c.speed)
+        val pp = audio.playbackParameters
+        if (pp.speed != c.speed || pp.pitch != c.pitch) audio.playbackParameters = PlaybackParameters(c.speed, c.pitch)
         val rel = ms - c.startMs
         var v = if (c.muted) 0f else c.volume
         if (c.fadeInMs > 0 && rel < c.fadeInMs) v *= rel.toFloat() / c.fadeInMs

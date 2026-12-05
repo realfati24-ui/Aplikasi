@@ -9,6 +9,7 @@ import androidx.room.*
 import com.jayden.edit.engine.TimelineOps
 import com.jayden.edit.model.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -100,6 +101,7 @@ object Prefs {
     var favFx by mutableStateOf(setOf<String>())
     var favAssets by mutableStateOf(setOf<String>())
     var assets by mutableStateOf(listOf<String>()) // "type|uri|name"
+    var inbox by mutableStateOf(listOf<String>())   // pesan terbaru di depan
 
     fun init(ctx: Context) {
         sp = ctx.getSharedPreferences("jayden", Context.MODE_PRIVATE)
@@ -109,11 +111,13 @@ object Prefs {
         onboarded = sp.getBoolean("ob", false)
         favFx = sp.getStringSet("favFx", emptySet())!!.toSet(); favAssets = sp.getStringSet("favAs", emptySet())!!.toSet()
         assets = sp.getStringSet("assets", emptySet())!!.toList()
+        inbox = sp.getString("inbox", "")!!.split("\n").filter { it.isNotBlank() }
     }
+    fun addInbox(msg: String) { inbox = (listOf(msg.replace("\n", " ")) + inbox).take(30); save() }
     fun save() = sp.edit().putString("lang", lang).putBoolean("amoled", amoled).putInt("pq", previewQuality)
         .putInt("eh", exportHeight).putInt("ef", exportFps).putInt("as", autosaveSec).putBoolean("nt", notifications)
         .putBoolean("pr", premium).putBoolean("ob", onboarded).putStringSet("favFx", favFx).putStringSet("favAs", favAssets)
-        .putStringSet("assets", assets.toSet()).apply()
+        .putStringSet("assets", assets.toSet()).putString("inbox", inbox.joinToString("\n")).apply()
 }
 
 fun tr(id: String, en: String) = if (Prefs.lang == "id") id else en

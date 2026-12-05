@@ -28,6 +28,13 @@ object TimelineOps {
         else tr.copy(clips = tr.clips + if (tr.type == TrackType.VIDEO) clip.copy(startMs = tr.clips.sumOf { it.durMs }) else clip)
     }
 
+    /** Sisipkan klip tepat setelah klip [afterId] pada track yang sama. */
+    fun insertAfter(p: Project, afterId: String, clip: Clip): Project = mapTracks(p) { tr ->
+        val i = tr.clips.indexOfFirst { it.id == afterId }
+        if (i < 0 || tr.type != clip.track) tr
+        else tr.copy(clips = tr.clips.toMutableList().also { it.add(i + 1, clip) })
+    }
+
     fun remove(p: Project, id: String) = mapTracks(p) { tr -> tr.copy(clips = tr.clips.filter { it.id != id }) }
 
     fun split(p: Project, id: String, at: Long): Project {

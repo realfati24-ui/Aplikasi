@@ -1,14 +1,15 @@
 package com.jayden.edit.media
 
 import android.content.Context
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.text.SpannableString
+import android.text.Spanned
 import android.text.style.AbsoluteSizeSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
-import android.graphics.Typeface
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -45,6 +46,7 @@ class ExportEngine(private val ctx: Context) {
     data class Settings(val height: Int, val fps: Int, val bitrate: Int, val watermark: Boolean)
 
     private var transformer: Transformer? = null
+    private var outFile: File? = null
     private val handler = Handler(Looper.getMainLooper())
     @Volatile private var running = false
 
@@ -52,25 +54,39 @@ class ExportEngine(private val ctx: Context) {
         fun estimateBytes(totalMs: Long, s: Settings): Long = ((s.bitrate + 128_000L) / 8.0 * totalMs / 1000.0).toLong()
     }
 
+    fun isRunning() = running
+
     /** Wajib dipanggil dari main thread. */
     fun start(p: Project, s: Settings, onProgress: (Int) -> Unit, onDone: (File?, String?) -> Unit) {
         val main = TimelineOps.main(p)
         if (main.isEmpty()) { onDone(null, "Timeline kosong / Empty timeline"); return }
+        val videoTotal = main.sumOf { it.durMs }
         val outH = s.height
         val outW = ((outH * p.aspectW / p.aspectH) / 2) * 2
 
-        val videoItems = main.map { editedVideoItem(it, s) }
         val sequences = ArrayList<EditedMediaItemSequence>()
-        sequences += EditedMediaItemSequence(videoItems)
-        val audioItems = TimelineOps.clips(p, TrackType.AUDIO).sortedBy { it.startMs }.map { editedAudioItem(it) }
+        sequences += EditedMediaItemSequence(main.map { editedVideoItem(it, s) })
+
+        // Audio dipasang berurutan & dipotong agar tidak melebihi durasi video.
+        val audioItems = ArrayList<EditedMediaItem>()
+        var acc = 0L
+        for (a in TimelineOps.clips(p, TrackType.AUDIO).sortedBy { it.startMs }) {
+            val room = videoTotal - acc
+            if (room < 100) break
+            val dur = minOf(a.durMs, room)
+            audioItems += editedAudioItem(a, dur)
+            acc += dur
+        }
         if (audioItems.isNotEmpty()) sequences += EditedMediaItemSequence(audioItems)
 
         val overlays = ArrayList<TextureOverlay>()
-        (TimelineOps.clips(p, TrackType.TEXT) + TimelineOps.clips(p, TrackType.STICKER)).forEach { overlays += TimedText(it, outH) }
+        (TimelineOps.clips(p, TrackType.TEXT) + TimelineOps.clips(p, TrackType.STICKER))
+            .filter { it.text.isNotEmpty() && it.startMs < videoTotal }
+            .forEach { overlays += TimedText(it, outH) }
         if (s.watermark) overlays += TextOverlay.createStaticTextOverlay(
             SpannableString("Jayden Edit").also {
-                it.setSpan(ForegroundColorSpan(0xCCFFFFFF.toInt()), 0, it.length, 0)
-                it.setSpan(AbsoluteSizeSpan(outH / 30), 0, it.length, 0)
+                it.setSpan(ForegroundColorSpan(0xCCFFFFFF.toInt()), 0, it.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                it.setSpan(AbsoluteSizeSpan((outH / 30).coerceAtLeast(10)), 0, it.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             },
             OverlaySettings.Builder().setBackgroundFrameAnchor(0.75f, -0.9f).build()
         )
@@ -81,6 +97,7 @@ class ExportEngine(private val ctx: Context) {
 
         val composition = Composition.Builder(sequences).setEffects(Effects(emptyList(), compFx)).build()
         val out = File(ctx.cacheDir, "export_${System.currentTimeMillis()}.mp4")
+        outFile = out
 
         val enc = DefaultEncoderFactory.Builder(ctx)
             .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(s.bitrate).build()).build()
@@ -108,34 +125,47 @@ class ExportEngine(private val ctx: Context) {
         handler.post(poll)
     }
 
-    fun cancel() { running = false; transformer?.cancel() }
+    fun cancel() {
+        val was = running
+        running = false
+        if (was) {
+            transformer?.cancel()
+            outFile?.delete()
+        }
+    }
+
+    private fun audioFx(c: Clip): ArrayList<AudioProcessor> {
+        val l = ArrayList<AudioProcessor>()
+        if (c.speed != 1f || c.pitch != 1f) l += SonicAudioProcessor().apply { setSpeed(c.speed); setPitch(c.pitch) }
+        if (c.volume != 1f) l += volumeProcessor(c.volume)
+        return l
+    }
 
     private fun editedVideoItem(c: Clip, s: Settings): EditedMediaItem {
         val b = MediaItem.Builder().setUri(Uri.parse(c.uri))
         if (c.isImage) {
-            ctx.contentResolver.getType(Uri.parse(c.uri))?.let { b.setMimeType(it) }
+            b.setMimeType(MediaUtil.imageMime(ctx, c.uri))
             b.setImageDurationMs(c.durMs)
-        } else b.setClippingConfiguration(
-            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.srcInMs).setEndPositionMs(c.srcOutMs).build()
-        )
-        val audioFx = ArrayList<AudioProcessor>()
-        if (!c.isImage && c.speed != 1f) audioFx += SonicAudioProcessor().apply { setSpeed(c.speed) }
-        if (!c.isImage && c.volume != 1f) audioFx += volumeProcessor(c.volume)
+        } else {
+            b.setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.srcInMs).setEndPositionMs(c.srcOutMs).build()
+            )
+        }
         val e = EditedMediaItem.Builder(b.build())
-            .setEffects(Effects(audioFx, ClipFx.build(c, export = true)))
+            .setEffects(Effects(if (c.isImage) emptyList() else audioFx(c), ClipFx.build(c, export = true)))
             .setRemoveAudio(c.muted || c.isImage)
         if (c.isImage) e.setFrameRate(s.fps)
         return e.build()
     }
 
-    private fun editedAudioItem(c: Clip): EditedMediaItem {
+    /** [durMs] = durasi yang boleh dipakai (sudah dibatasi sisa durasi video). */
+    private fun editedAudioItem(c: Clip, durMs: Long): EditedMediaItem {
+        val out = c.srcInMs + (durMs * c.speed).toLong()
+        val end = if (c.srcLenMs > 0) minOf(out, c.srcLenMs) else out
         val mi = MediaItem.Builder().setUri(Uri.parse(c.uri)).setClippingConfiguration(
-            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.srcInMs).setEndPositionMs(c.srcOutMs).build()
+            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.srcInMs).setEndPositionMs(end).build()
         ).build()
-        val fx = ArrayList<AudioProcessor>()
-        if (c.speed != 1f) fx += SonicAudioProcessor().apply { setSpeed(c.speed) }
-        if (c.volume != 1f) fx += volumeProcessor(c.volume)
-        return EditedMediaItem.Builder(mi).setEffects(Effects(fx, emptyList())).setRemoveVideo(true).setRemoveAudio(c.muted).build()
+        return EditedMediaItem.Builder(mi).setEffects(Effects(audioFx(c), emptyList())).setRemoveVideo(true).setRemoveAudio(c.muted).build()
     }
 
     private fun volumeProcessor(v: Float) = ChannelMixingAudioProcessor().apply {
@@ -144,15 +174,17 @@ class ExportEngine(private val ctx: Context) {
 
     /** Overlay teks/stiker: tampil hanya pada rentang klipnya, posisi/skala/opacity mengikuti keyframe. */
     private class TimedText(private val c: Clip, private val outH: Int) : TextOverlay() {
+        private val blank = SpannableString(" ")
+        private val shown = SpannableString(c.text).also { s ->
+            s.setSpan(ForegroundColorSpan(c.textColor), 0, s.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            s.setSpan(AbsoluteSizeSpan((c.textSize * outH / 1080f).toInt().coerceAtLeast(8)), 0, s.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val style = when { c.bold && c.italic -> Typeface.BOLD_ITALIC; c.bold -> Typeface.BOLD; c.italic -> Typeface.ITALIC; else -> Typeface.NORMAL }
+            s.setSpan(StyleSpan(style), 0, s.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+
         override fun getText(presentationTimeUs: Long): SpannableString {
             val ms = presentationTimeUs / 1000
-            if (ms < c.startMs || ms >= c.endMs || c.text.isEmpty()) return SpannableString(" ")
-            val s = SpannableString(c.text)
-            s.setSpan(ForegroundColorSpan(c.textColor), 0, s.length, 0)
-            s.setSpan(AbsoluteSizeSpan((c.textSize * outH / 1080f).toInt().coerceAtLeast(8)), 0, s.length, 0)
-            val style = when { c.bold && c.italic -> Typeface.BOLD_ITALIC; c.bold -> Typeface.BOLD; c.italic -> Typeface.ITALIC; else -> Typeface.NORMAL }
-            s.setSpan(StyleSpan(style), 0, s.length, 0)
-            return s
+            return if (ms < c.startMs || ms >= c.endMs) blank else shown
         }
 
         override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
