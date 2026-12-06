@@ -1,7 +1,10 @@
 package com.jayden.motionstudio
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.opengl.GLSurfaceView
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -61,6 +64,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.jayden.motionstudio.auth.Auth
+import com.jayden.motionstudio.auth.AuthBus
+import com.jayden.motionstudio.auth.AuthConfig
+import com.jayden.motionstudio.auth.LoginScreen
+import com.jayden.motionstudio.auth.SessionStore
 import com.jayden.motionstudio.effects.EffectCatalog
 import com.jayden.motionstudio.effects.FxPreset
 import com.jayden.motionstudio.effects.MediaCatalog
@@ -74,6 +82,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val MAX_STACK = 12
 private val Bg = Color(0xFF080B12)
 private val Surface1 = Color(0xFF101722)
 private val Card = Color(0xFF151F2D)
@@ -83,15 +92,23 @@ private val White = Color(0xFFF5F8FF)
 private val Silver = Color(0xFFB8C7D9)
 
 class MainActivity : ComponentActivity() {
+    /** Callback login TikTok (App Link) -> AuthBus -> LoginScreen. */
+    private fun deliverAuthIntent(i: Intent?) {
+        val data = i?.data ?: return
+        if (AuthConfig.tiktokReady && AuthConfig.isTikTokCallback(data)) AuthBus.callback.value = data
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        deliverAuthIntent(intent)
+        addOnNewIntentListener { deliverAuthIntent(it) }
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     primary = Blue, secondary = Cyan, background = Bg, surface = Surface1,
                     onPrimary = White, onBackground = White, onSurface = White, onSurfaceVariant = Silver
                 )
-            ) { EditorScreen() }
+            ) { AppRoot() }
         }
     }
 }
@@ -105,7 +122,31 @@ private val TABS = listOf(
 )
 
 @Composable
-private fun EditorScreen() {
+private fun AppRoot() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var user by remember { mutableStateOf(SessionStore.load(ctx)) }
+    val u = user
+    if (u == null) {
+        LoginScreen { s -> SessionStore.save(ctx, s); user = s }
+    } else {
+        EditorScreen(header = {
+            Row(
+                Modifier.fillMaxWidth().background(Surface1).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Masuk: ${u.label} (${u.provider})", color = Silver, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    scope.launch { Auth.signOut(ctx) }
+                    SessionStore.clear(ctx); user = null
+                }) { Text("Keluar", fontSize = 12.sp) }
+            }
+        })
+    }
+}
+
+@Composable
+private fun EditorScreen(header: @Composable () -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
@@ -116,17 +157,31 @@ private fun EditorScreen() {
     var selected by remember { mutableStateOf<Long?>(null) }
     var glView by remember { mutableStateOf<GLSurfaceView?>(null) }
     val stack = remember { mutableStateListOf<StackItem>() }
-    val renderer = remember { EffectRenderer(ctx.applicationContext) { error = it } }
+    var failedItem by remember { mutableStateOf<Triple<Long, String, String>?>(null) }
+    var crashLog by remember { mutableStateOf(CrashLogger.read(ctx)) }
+    val renderer = remember {
+        EffectRenderer(
+            ctx.applicationContext,
+            onError = { error = it },
+            onItemFailed = { uid, name, msg -> failedItem = Triple(uid, name, msg) }
+        )
+    }
 
     // Katalog preset dibaca di background thread.
     val presets by produceState<List<FxPreset>>(emptyList()) {
-        value = withContext(Dispatchers.Default) { PresetCatalog.all(ctx.applicationContext) }
+        val r = withContext(Dispatchers.Default) { runCatching { PresetCatalog.all(ctx.applicationContext) } }
+        r.onFailure { error = "Gagal memuat preset: ${it.message}" }
+        value = r.getOrDefault(emptyList())
     }
     val luts by produceState<List<MediaItem>>(emptyList()) {
-        value = withContext(Dispatchers.Default) { MediaCatalog.luts(ctx.applicationContext) }
+        val r = withContext(Dispatchers.Default) { runCatching { MediaCatalog.luts(ctx.applicationContext) } }
+        r.onFailure { error = "Gagal memuat LUT: ${it.message}" }
+        value = r.getOrDefault(emptyList())
     }
     val overlays by produceState<List<MediaItem>>(emptyList()) {
-        value = withContext(Dispatchers.Default) { MediaCatalog.overlays(ctx.applicationContext) }
+        val r = withContext(Dispatchers.Default) { runCatching { MediaCatalog.overlays(ctx.applicationContext) } }
+        r.onFailure { error = "Gagal memuat overlay: ${it.message}" }
+        value = r.getOrDefault(emptyList())
     }
     LaunchedEffect(presets) { renderer.setPresets(presets) }
     LaunchedEffect(Unit) { snapshotFlow { stack.toList() }.collect { renderer.setStack(it) } }
@@ -157,6 +212,13 @@ private fun EditorScreen() {
     fun update(uid: Long, f: (StackItem) -> StackItem) {
         val i = stack.indexOfFirst { it.uid == uid }
         if (i >= 0) stack[i] = f(stack[i])
+    }
+    LaunchedEffect(failedItem) {
+        failedItem?.let { (uid, name, msg) ->
+            update(uid) { it.copy(enabled = false) }
+            error = "Efek \"$name\" dimatikan otomatis karena error: $msg"
+            failedItem = null
+        }
     }
     fun move(uid: Long, delta: Int) {
         val i = stack.indexOfFirst { it.uid == uid }
@@ -189,20 +251,34 @@ private fun EditorScreen() {
     }
 
     Column(Modifier.fillMaxSize().background(Bg)) {
+        header()
         // ---------------- preview (GLSurfaceView sungguhan)
         Box(Modifier.fillMaxWidth().height(260.dp).background(Color.Black)) {
             AndroidView(
                 factory = { c ->
                     GLSurfaceView(c).apply {
                         setEGLContextClientVersion(2)
+                        preserveEGLContextOnPause = true
+                        renderer.attach(this)
                         setRenderer(renderer)
-                        renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                        renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
                         glView = this
                     }
                 },
                 modifier = Modifier.fillMaxSize()
             )
             if (!hasImage) Text("Pilih gambar untuk mulai", color = Silver, modifier = Modifier.align(Alignment.Center))
+        }
+        crashLog?.let { log ->
+            Row(Modifier.fillMaxWidth().background(Color(0xFF3A2A10)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("App berhenti tiba-tiba pada sesi sebelumnya.", color = White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("crash log", log))
+                    Toast.makeText(ctx, "Log disalin. Kirim ke pengembang.", Toast.LENGTH_SHORT).show()
+                }) { Text("Salin log") }
+                TextButton(onClick = { CrashLogger.clear(ctx); crashLog = null }) { Text("Hapus") }
+            }
         }
         error?.let {
             Row(Modifier.fillMaxWidth().background(Color(0xFF3A1620)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -291,8 +367,12 @@ private fun EditorScreen() {
             items(picks, key = { it.key }) { p ->
                 Column(
                     Modifier.clip(RoundedCornerShape(10.dp)).background(Card).clickable {
-                        val item = StackItem(StackSerializer.nextUid(), p.kind, p.id, p.name)
-                        stack.add(item); selected = item.uid
+                        if (stack.size >= MAX_STACK) {
+                            error = "Maksimal $MAX_STACK efek dalam satu stack untuk menjaga performa."
+                        } else {
+                            val item = StackItem(StackSerializer.nextUid(), p.kind, p.id, p.name)
+                            stack.add(item); selected = item.uid
+                        }
                     }.padding(4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {

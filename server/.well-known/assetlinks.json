@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.jayden.motionstudio",
+      "sha256_cert_fingerprints": ["77:C7:B1:6F:AB:13:ED:B4:96:0D:AA:3D:4D:23:AF:64:E7:D7:D6:0B:C4:BA:2F:0E:DC:4C:78:79:4E:FB:9D:5B"]
+    }
+  }
+]

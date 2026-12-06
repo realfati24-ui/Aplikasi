@@ -16,7 +16,17 @@ object ImageLoader {
      * Decode gambar (EXIF-aware), kecilkan ke maxSide, lalu FLIP vertikal supaya cocok dengan
      * konvensi UV renderer. Dipanggil di background thread.
      */
-    suspend fun load(ctx: Context, uri: Uri, maxSide: Int = 1280): Bitmap? = withContext(Dispatchers.IO) {
+    /** Coba 1280px; jika gagal (mis. kehabisan memori) ulangi dengan 960px lalu 640px. */
+    suspend fun load(ctx: Context, uri: Uri, maxSide: Int = 1280): Bitmap? {
+        for (side in listOf(maxSide, 960, 640)) {
+            if (side > maxSide) continue
+            val b = loadOnce(ctx, uri, side)
+            if (b != null) return b
+        }
+        return null
+    }
+
+    private suspend fun loadOnce(ctx: Context, uri: Uri, maxSide: Int): Bitmap? = withContext(Dispatchers.IO) {
         runCatching {
             val cr = ctx.contentResolver
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
