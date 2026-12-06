@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "JaydenMotionStudio"
-include(":app")
+include(":app", ":desktop")

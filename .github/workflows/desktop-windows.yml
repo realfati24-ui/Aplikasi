@@ -1,0 +1,59 @@
+name: Build Jayden Motion Studio Desktop (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-windows.yml'
+      - 'app/src/main/assets/**'
+      - 'settings.gradle.kts'
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK (keep Android module configurable)
+        uses: android-actions/setup-android@v3
+      - name: Install Android platform required by the original app
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Build desktop distribution
+        run: gradle :desktop:installDist --no-daemon
+      - name: Install WiX Toolset
+        run: choco install wixtoolset --no-progress -y
+      - name: Create Windows EXE installer
+        shell: pwsh
+        run: |
+          $inputDir = "desktop/build/install/Jayden Motion Studio/lib"
+          New-Item -ItemType Directory -Force -Path "release" | Out-Null
+          jpackage `
+            --type exe `
+            --name "Jayden Motion Studio" `
+            --app-version "0.2.0" `
+            --vendor "Jayden Motion Studio" `
+            --input $inputDir `
+            --main-jar "desktop.jar" `
+            --main-class "com.jayden.motionstudio.desktop.MainKt" `
+            --dest "release" `
+            --win-menu `
+            --win-shortcut `
+            --win-dir-chooser `
+            --win-per-user-install
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jayden-Motion-Studio-Windows-Installer
+          path: release/*.exe
+          if-no-files-found: error
