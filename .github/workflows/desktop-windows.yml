@@ -47,7 +47,7 @@ jobs:
             --app-version "0.2.0" `
             --vendor "Jayden Motion Studio" `
             --input $inputDir `
-            --main-jar "desktop.jar" `
+            --main-jar "JaydenMotionStudio.jar" `
             --main-class "com.jayden.motionstudio.desktop.MainKt" `
             --dest "release" `
             --win-menu `
