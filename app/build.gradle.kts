@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.net.URI
 
 plugins {
     id("com.android.application")
@@ -13,9 +14,9 @@ val cred = Properties().apply {
 fun credential(key: String): String = (cred.getProperty(key) ?: "").trim()
 
 // Host dan path App Link TikTok diambil dari TIKTOK_REDIRECT_URI (mis. https://domainkamu.com/auth/tiktok).
-val tiktokUri = runCatching { java.net.URI(credential("TIKTOK_REDIRECT_URI")) }.getOrNull()
+val tiktokUri = runCatching { URI(credential("TIKTOK_REDIRECT_URI")) }.getOrNull()
 val tiktokHost = tiktokUri?.host ?: "tiktok-redirect.invalid"
-val tiktokPath = tiktokUri?.path?.takeIf { it.isNotBlank() } ?: "/auth/tiktok"
+val tiktokPath = tiktokUri?.path?.takeIf { path -> path.isNotBlank() } ?: "/auth/tiktok"
 
 android {
     namespace = "com.jayden.motionstudio"
