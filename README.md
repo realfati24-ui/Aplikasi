@@ -1,64 +1,48 @@
-# Jayden Edit (Android, Kotlin + Compose + Media3)
+# Jayden Motion Studio — Efek Engine + Library Aset (1215 file)
 
-Buka di **Android Studio (Koala+)**, Sync Gradle, jalankan di Android 8.0+ (API 26+). Disarankan perangkat fisik.
-CI: push ke GitHub -> workflow `Build JaydenEdit APK` menghasilkan APK debug + release (release ditandatangani key debug).
+Project Android Studio (package `com.jayden.motionstudio`, minSdk 26). Memproses gambar lewat OpenGL ES 2.0:
+pilih gambar, tambahkan efek / preset / LUT / overlay ke effect stack, atur intensitas dan urutan, simpan dan muat stack.
 
-## Struktur
-- `model/` Project, Track, Clip (kini + pitch), Keyframe
-- `engine/` TimelineOps, KeyframeEngine, AudioAnalyzer (waveform + beat)
-- `media/` GlFx (shader GLSL, 29 mode), ClipFx, Preview, ExportEngine, MediaUtil
-- `data/` Room, ProjectRepository, Prefs (+inbox), Templates, Notifier
-- `ui/` Splash, Onboarding, Home, Template, Inbox, Asset, Editor, Efek, Export, Settings, Premium
+## Cara membuka dan menjalankan (pemula)
+1. Pasang Android Studio terbaru (JDK 17 bawaan).
+2. File > Open > pilih folder ini. Tunggu Gradle Sync (butuh internet untuk Gradle 8.7 dan library).
+3. Colokkan HP Android 8.0+ (USB debugging) atau pakai emulator, lalu Run.
+4. Pilih Gambar, lalu ketuk item di grid. Tab: Efek Dasar, Warna, Glitch, Distorsi, Cahaya, Stilisasi, Blur, Kombo, LUT, Overlay.
 
-## Yang berfungsi (v3.1)
-Editor: play/seek, split, trim kiri/kanan ke playhead, trim handle, duplikat, hapus, freeze frame, flip, rotasi 90°,
-mute, **pisah audio**, kecepatan, **pitch**, volume/fade, transform sadar-aspek (posisi/skala/rotasi/flip), teks & stiker
-(drag langsung di preview), keyframe + easing/bezier, efek (25, termasuk motion blur, lens flare, partikel, sepia, sketsa),
-filter, transisi, potong di beat, undo/redo, autosave + simpan saat keluar. Asset library bisa dipakai di editor.
-Beranda: cari, duplikat, rename, hapus (konfirmasi), backup `.jedit` (pilih lokasi), impor. Inbox mencatat hasil ekspor.
-Ekspor: MP4 H.264/H.265, watermark, notifikasi selesai, simpan ke Galeri, putar/bagikan.
+## Isi library
+| Aset | Jumlah | Lokasi | Terhubung ke UI/renderer |
+|---|---|---|---|
+| Efek dasar (shader) | 42 | assets/shaders/effects | Ya |
+| Preset (6 shader family) | 500 | assets/presets/presets.json, assets/shaders/family | Ya |
+| LUT 3D 17x17x17 | 120 | assets/luts/*.cube, res/drawable-nodpi/lut_*.png (strip), lutp_*.jpg (preview) | Ya (tab LUT, shaders/lut.frag) |
+| Overlay (blend Screen) | 40 | res/drawable-nodpi/ov_*.png | Ya (tab Overlay, shaders/overlay.frag) |
+| Transisi dua-klip | 12 | assets/shaders/transitions | Belum (butuh timeline) |
+| Stiker | 112 | res/drawable-nodpi/st_*.png, assets/catalog/stickers.json | Belum (butuh layer + transform) |
+| Efek suara (WAV sintetis) | 60 | res/raw/sfx_*.wav, assets/catalog/sfx.json | Belum (butuh audio track) |
+| Kurva easing cubic-bezier | 48 | assets/curves/curves.json, animation/Easing.kt | Belum (butuh keyframe + graph editor) |
 
-## Pengaman crash (v3.5)
-- Exception di coroutine/efek/preview/ekspor ditangkap (toast "⚠ …") sehingga aplikasi tetap berjalan; error dicatat di `errors.txt`.
-- Bila ada crash fatal, saat dibuka lagi muncul dialog **laporan** yang bisa disalin -> kirim ke pengembang.
-- Bug nyata yang diperbaiki: trim klip pendek (batas `coerceIn` terbalik), template `first{}`, lebar timeline > batas Compose saat
-  zoom besar, project rusak saat dibuka, kegagalan shader/efek di preview (otomatis fallback tanpa efek), kegagalan `Transformer.start`,
-  loop tak berujung di analisis audio, NaN pada slider.
-- Tidak ada jaminan 100% bebas crash tanpa pengujian di perangkat nyata; laporan crash dibuat untuk mempercepat perbaikan.
+Catatan: LUT dibuat dari 120 preset Warna (tanpa vignette dan grain, karena LUT bersifat per-warna). Hasil strip PNG
+berbeda paling besar sekitar 0,03 (skala 0-1) dari rumus aslinya karena sampling 17 titik. Efek suara dibuat
+secara sintetis (bukan rekaman), jadi bebas hak cipta tetapi kualitasnya sederhana.
 
-## Efek bergambar (v3.4)
-- **50 efek** dalam 7 kategori (Blur, Cahaya, Glitch, Distorsi, Warna, Stilisasi, Retro) + **10 transisi**, semuanya punya
-  gambar pratinjau (`res/drawable-nodpi/fx_*.webp`, `tr_*.webp`). Efek baru: bokeh, tilt-shift, duotone, posterize, halftone, VHS,
-  light leak, kaleidoskop, fisheye, pusaran, riak, emboss, kartun, neon, termal, geser hue, film pudar, ubin, scanline,
-  film tua, mimpi, bar sinema, strobo, vibrance, denyut, cermin vertikal.
-- Pratinjau dibuat dari adegan contoh oleh `tools/gen_fx_thumbs.py` (padanan numpy dari shader); jalankan ulang bila menambah efek.
-  Gambar adalah perkiraan; hasil nyata bergantung isi video dan intensitas.
-- Ikon: tombol tool berwarna, chip kategori berikon, ikon aplikasi baru.
+## Kode
+- `effects/` EffectCatalog, PresetCatalog (42 efek + 500 preset), MediaCatalog (LUT, stiker, overlay, SFX)
+- `engine/` EffectRenderer (ping-pong FBO, tekstur tambahan unit 1), GlUtil, ImageLoader, StackItem (EFFECT/PRESET/LUT/OVERLAY), StackSerializer
+- `animation/` Easing (cubic-bezier solver) dan CurvePresets
+- `MainActivity.kt` UI Compose
 
-## Layer & animasi ala editor motion (v3.3)
-- **Layer baru**: Shape (kotak/lingkaran/segitiga/bintang, warna, ukuran, sudut) dan Gambar overlay (PiP gambar), tab **Layer**.
-  Keduanya punya posisi/skala/rotasi/opacity + keyframe, dan ikut diekspor (urutan z: overlay -> shape -> teks).
-- **Gizmo di preview**: pilih layer lalu geser (posisi), cubit (skala), dua jari memutar (rotasi). Jika properti sudah
-  punya keyframe, gerakan otomatis membuat/menggeser keyframe di playhead (auto-keyframe).
-- **Graph editor keyframe**: seret titik untuk mengubah waktu dan nilai; easing linear/ease/bezier.
-- Project lama otomatis dimigrasi (track Shape/Overlay ditambahkan saat dibuka).
+## Status
+| Item | Status |
+|---|---|
+| Konsistensi katalog, shader, thumbnail, JSON (efek, preset, LUT, stiker, overlay, SFX, kurva) | PASS (skrip) |
+| .cube 4913 baris, strip 289x17, WAV valid, 48 kurva | PASS (skrip) |
+| Algoritma Easing (port Python dari Easing.kt: linear, simetri, monoton) | PASS (bukan eksekusi Kotlin) |
+| Kurung seimbang dan import internal Kotlin | PASS |
+| Build Gradle / Kotlin | NOT RUN (tidak ada Android SDK di lingkungan pembuat) |
+| Compile shader (termasuk lut.frag dan overlay.frag) | NEEDS DEVICE |
+| Preview live, intensitas, stacking, LUT, overlay | NEEDS DEVICE |
+| Pause/resume, context loss, simpan/muat stack | NEEDS DEVICE |
 
-## Login Google & TikTok (v3.2)
-Layar Login muncul setelah onboarding (bisa dilewati); akun tampil & bisa keluar di tab Profil.
-**Wajib diisi dulu di `data/AuthConfig.kt`** — tanpa itu tombol hanya menampilkan petunjuk.
-- **Google**: buat OAuth client "Web application" (isi `GOOGLE_WEB_CLIENT_ID`) + client "Android"
-  (package `com.jayden.edit` + SHA-1 keystore build; APK release memakai debug key, jadi pakai SHA-1 debug).
-- **TikTok**: daftarkan app di developers.tiktok.com (Login Kit, scope `user.info.basic`), isi `TIKTOK_CLIENT_KEY`,
-  `TIKTOK_REDIRECT_URI` (https), dan `TIKTOK_BACKEND_URL`. Penukaran `code` -> profil butuh client secret, jadi dilakukan
-  di server Anda: lihat `backend-example/server.js`. Aplikasi menerima hasil lewat deep link `jaydenedit://auth/tiktok`.
-- Belum diuji (tanpa kredensial & compiler). Login hanya menyimpan profil lokal; belum ada sinkronisasi cloud.
-
-## Keterbatasan (jujur)
-- **Belum pernah dikompilasi oleh pembuatnya** — kirim error build jika ada.
-- Overlay hanya gambar/shape (belum video PiP). Belum ada blending mode, masking, chroma key, shape vektor bebas/pen tool.
-- Belum ada: reverse video, stabilisasi, chroma key, masking, blending mode, background removal, noise reduction, EQ,
-  track overlay/PiP, FPS video custom saat export (mengikuti sumber).
-- Audio export berurutan (offset awal/gap belum didukung) dan dipotong sesuai durasi video.
-- Transisi = shader pada kepala/ekor tiap klip (bukan crossfade tumpang tindih).
-- Premium hanya flag lokal (demo): 4K, hilangkan watermark, template AMV terkunci tanpa Premium.
-- Ekspor tidak memakai Foreground Service: jangan tutup aplikasi selama ekspor.
+## Belum ada
+Video (butuh SurfaceTexture/Media3), timeline, keyframe + graph editor, audio track, teks, masking, kamera 3D, export,
+penempatan stiker. Aset untuk beberapa di antaranya sudah ada di library ini tetapi belum dihubungkan.
