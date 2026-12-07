@@ -9,7 +9,8 @@ data class LibItem(
     val kind: StackItem.Kind,
     val id: String,
     val name: String,
-    val thumb: Int                // id drawable, 0 jika tidak ada
+    val thumb: Int,               // id drawable, 0 jika tidak ada
+    val thumbPath: String? = null // file gambar (preset impor), dipakai bila thumb == 0
 )
 
 data class LibSub(val id: String, val title: String, val items: List<LibItem>)
@@ -41,7 +42,7 @@ class Library(val sections: List<LibSection>) {
 
         private val PRESET_SUBS = linkedMapOf(
             "filter" to listOf("WARNA" to "Warna", "SINEMA" to "Sinema", "POTRET" to "Potret"),
-            "efek" to listOf("GLITCH" to "Glitch", "DISTORSI" to "Distorsi", "CAHAYA" to "Cahaya", "STILISASI" to "Stilisasi",
+            "efek" to listOf("SILUET" to "Siluet", "GLITCH" to "Glitch", "DISTORSI" to "Distorsi", "CAHAYA" to "Cahaya", "STILISASI" to "Stilisasi",
                 "BLUR" to "Blur", "NEON" to "Neon", "KOMBO" to "Kombo")
         )
 

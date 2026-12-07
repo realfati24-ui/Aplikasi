@@ -1,5 +1,6 @@
 package com.jayden.motionstudio.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,6 +22,12 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -113,9 +120,10 @@ fun StackChip(item: StackItem, selected: Boolean, onClick: () -> Unit) {
 
 /** Kartu item pustaka. Ketuk = tambah, tekan lama = favorit. */
 @Composable
-fun LibCard(item: LibItem, favorite: Boolean, onTap: () -> Unit, onLong: () -> Unit, modifier: Modifier = Modifier) {
+fun LibCard(item: LibItem, favorite: Boolean, onTap: () -> Unit, onLong: () -> Unit, modifier: Modifier = Modifier, inStack: Boolean = false) {
     Column(
-        modifier.clip(RoundedCornerShape(14.dp)).background(C.Card)
+        modifier.clip(RoundedCornerShape(14.dp)).background(if (inStack) C.CardHi else C.Card)
+            .then(if (inStack) Modifier.border(1.5.dp, C.Violet, RoundedCornerShape(14.dp)) else Modifier)
             .pointerInput(item.key) { detectTapGestures(onTap = { onTap() }, onLongPress = { onLong() }) }
             .padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -128,6 +136,14 @@ fun LibCard(item: LibItem, favorite: Boolean, onTap: () -> Unit, onLong: () -> U
                     Modifier.fillMaxSize().padding(if (fit) 6.dp else 0.dp),
                     contentScale = if (fit) ContentScale.Fit else ContentScale.Crop
                 )
+            } else {   // preset impor: gambar dari file bila sudah dibuat, kalau belum kotak gradasi
+                val path = item.thumbPath
+                val bmp by produceState<ImageBitmap?>(null, path) {
+                    value = if (path == null) null else withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() }
+                }
+                val b = bmp
+                if (b != null) Image(b, item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else Box(Modifier.fillMaxSize().background(BrandBrush), contentAlignment = Alignment.Center) { Icon24(Ic.Spark, tint = Color.White, size = 22.dp) }
             }
             if (favorite) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { Icon24(Ic.Star, tint = C.Gold, size = 14.dp) }
         }

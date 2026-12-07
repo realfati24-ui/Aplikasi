@@ -118,8 +118,15 @@ def run_layer(T, layer, inten, w, h, time=0.0):
             ex, ey = 1.5/w, 1.5/h
             val = 0.5 + (luma(T(u + ex, v + ey)) - luma(T(u - ex, v - ey)))*A[0]
             r = np.stack([val]*3, -1)
-        else:
+        elif m < 6.5:
             r = np.where(c >= A[0], 1.0 - c, c)
+        else:
+            l = luma(c); w = max(A[1], 0.01)
+            mk = 1.0 - smoothstep(A[0] - w, A[0] + w, l)
+            if A[3] >= 0.5: mk = 1.0 - mk
+            bg = np.array(B[:3], np.float32)*(1 - v)[..., None] + C2*v[..., None]
+            bg = mix(bg, c*(0.6 + 0.8*l)[..., None], float(np.clip(A[2], 0, 1)))
+            r = mix(bg, C1, mk[..., None])
     elif f == 'blur':
         if m < 0.5:
             s = 0; ww = 0

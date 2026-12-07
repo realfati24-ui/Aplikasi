@@ -16,6 +16,6 @@ void main(){
   vec2 uv=vUv;
   vec3 c=T(uv);
   vec3 r=c;
-  vec2 p=uv-0.5; float a=atan(p.y,p.x); float d=length(p); float seg=6.2831853/6.0; a=abs(mod(a,seg)-seg*0.5); r=T(0.5+d*vec2(cos(a),sin(a)));
+  vec2 p=uv-0.5; float a=atan(p.y,p.x+1e-5); float d=length(p); float seg=6.2831853/6.0; a=abs(mod(a,seg)-seg*0.5); r=T(0.5+d*vec2(cos(a),sin(a)));
   gl_FragColor=vec4(mix(c,clamp(r,0.0,1.0),uIntensity),1.0);
 }

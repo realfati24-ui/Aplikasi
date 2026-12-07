@@ -2,7 +2,10 @@ package com.jayden.motionstudio.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -61,8 +64,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private val DEMO_NAMES = listOf("demo_01", "demo_02", "demo_03", "demo_04", "demo_05", "demo_06", "demo_07", "demo_08")
-private val DEMO_TITLES = listOf("Gunung Senja", "Kota Malam", "Pantai", "Hutan Kabut", "Gurun", "Aurora", "Padang Bunga", "Planet")
 
 @Composable
 fun HomeScreen(onPick: (ImageSource) -> Unit) {
@@ -85,8 +86,9 @@ fun HomeScreen(onPick: (ImageSource) -> Unit) {
             picked.chunked(18)
         }
     }
-    val demoRes = remember { DEMO_NAMES.map { ctx.resources.getIdentifier(it, "drawable", ctx.packageName) } }
 
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
     val t = rememberInfiniteTransition(label = "bg")
     val drift by t.animateFloat(0f, 1f, infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse), label = "drift")
 
@@ -113,6 +115,8 @@ fun HomeScreen(onPick: (ImageSource) -> Unit) {
                 }
             } else Spacer(Modifier.height(78.dp * 3 + 16.dp))
             Spacer(Modifier.height(18.dp))
+            AnimatedVisibility(shown, enter = fadeIn(tween(700)) + slideInVertically(tween(700)) { it / 8 }) {
+            Column {
             Text(
                 buildAnnotatedString {
                     append("Jadikan fotomu\n")
@@ -136,19 +140,7 @@ fun HomeScreen(onPick: (ImageSource) -> Unit) {
             }
             Spacer(Modifier.height(22.dp))
             GradientButton("Pilih Foto dari Galeri", { picker.launch("image/*") }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp), icon = Ic.Image, height = 54.dp)
-            Spacer(Modifier.height(26.dp))
-            Text("Atau coba dulu dengan foto contoh", color = C.TextHi, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 20.dp))
-            Spacer(Modifier.height(10.dp))
-            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(demoRes.size, key = { it }) { i ->
-                    val r = demoRes[i]
-                    if (r != 0) {
-                        Column(Modifier.width(132.dp).clip(RoundedCornerShape(16.dp)).background(C.Card).clickable { onPick(ImageSource(res = r)) }) {
-                            Image(painterResource(r), DEMO_TITLES[i], Modifier.fillMaxWidth().height(92.dp), contentScale = ContentScale.Crop)
-                            Text(DEMO_TITLES[i], color = C.TextHi, fontSize = 12.sp, modifier = Modifier.padding(10.dp))
-                        }
-                    }
-                }
+            }
             }
             Spacer(Modifier.height(26.dp))
             Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
