@@ -23,7 +23,7 @@ void main(){
   vec2 uv=vUv;
   vec3 c=T(uv);
   vec3 r=c;
-  if(uMode<0.5){ r=floor(c*uA.x+0.5)/uA.x; }
+  if(uMode<0.5){ r=floor(c*uA.x+0.5)/max(uA.x,1.0); }
   else if(uMode<1.5){ r=mix(uCol1,uCol2,luma(c)); }
   else if(uMode<2.5){
     vec2 g=uv*vec2(uA.x,uA.x*uRes.y/uRes.x); vec2 f=fract(g)-0.5;
