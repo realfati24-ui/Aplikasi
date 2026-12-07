@@ -37,7 +37,7 @@ void main(){
     else { if(u2.x>0.5) u2.x=1.0-u2.x; if(u2.y>0.5) u2.y=1.0-u2.y; }
     r=T(u2);
   } else if(uMode<4.5){
-    float a=atan(p.y,p.x+1e-5); float d=length(p); float seg=6.2831853/max(uA.y,1.0);
+    float a=atan(p.y,p.x); float d=length(p); float seg=6.2831853/uA.y;
     a=abs(mod(a,seg)-seg*0.5); r=T(0.5+d*vec2(cos(a),sin(a)));
   } else if(uMode<5.5){
     vec3 s=vec3(0.0);

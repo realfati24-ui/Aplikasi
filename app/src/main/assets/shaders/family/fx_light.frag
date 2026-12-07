@@ -26,7 +26,7 @@ void main(){
   for(int i=0;i<8;i++){ float an=float(i)*0.785398; vec2 d=vec2(cos(an),sin(an)); s+=T(uv+d*0.012*uA.w); s+=T(uv+d*0.03*uA.w); }
   s/=16.0;
   r=c+max(s-uA.y,0.0)*uA.x*uCol1;
-  float g=1.0-smoothstep(0.0,max(uB.w,0.0001),distance(uv,uB.yz));
+  float g=1.0-smoothstep(0.0,uB.w,distance(uv,uB.yz));
   r+=g*uCol2*uB.x;
   float dd=distance(uv,uC.yz);
   vec3 f=vec3(1.0,0.9,0.7)*0.5/(1.0+dd*dd*60.0);
