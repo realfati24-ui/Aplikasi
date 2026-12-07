@@ -1,8 +1,0 @@
-Keystore pengembangan Jayden Motion Studio (HANYA untuk dev/debug, JANGAN dipakai untuk rilis Play Store)
-File      : keystore/jayden-dev.p12 (PKCS12)
-Alias     : jayden
-Password  : jayden123 (store dan key)
-Package   : com.jayden.motionstudio
-SHA-1     : 6A:AC:57:EB:45:FB:BC:3E:DD:43:12:EF:4B:64:3A:0E:84:21:20:2E
-SHA-256   : 77:C7:B1:6F:AB:13:ED:B4:96:0D:AA:3D:4D:23:AF:64:E7:D7:D6:0B:C4:BA:2F:0E:DC:4C:78:79:4E:FB:9D:5B
-MD5       : 7E:D8:8C:F0:12:AE:97:D3:64:A0:00:E5:A0:48:0F:5C

@@ -1,6 +1,7 @@
-credentials.properties
-local.properties
 .gradle/
 build/
-*.iml
+out/
 .idea/
+*.iml
+.DS_Store
+Thumbs.db
