@@ -8,6 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -19,6 +20,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+          cache: gradle
 
       - name: Install dependencies
         run: npm install
@@ -26,21 +28,23 @@ jobs:
       - name: Add Android platform
         run: npx cap add android
 
-      - name: Add microphone permission (Perekam Suara)
-        run: |
-          M=android/app/src/main/AndroidManifest.xml
-          sed -i 's#<application#<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <application#' $M
-          grep -n "RECORD_AUDIO" $M
+      - name: Generate app icon
+        continue-on-error: true
+        run: npx capacitor-assets generate --android
 
       - name: Sync web assets
         run: npx cap sync android
 
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: APK size
+        run: ls -lh android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: vexmera-debug-apk
+          name: nimeku-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

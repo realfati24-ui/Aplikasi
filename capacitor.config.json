@@ -1,7 +1,1 @@
-{
-  "appId": "com.vexmera.app",
-  "appName": "Vexmera",
-  "webDir": "www",
-  "backgroundColor": "#060813",
-  "android": { "allowMixedContent": false }
-}
+{ "appId": "com.nimeku.app", "appName": "NimeKu", "webDir": "www", "backgroundColor": "#0b0c14" }

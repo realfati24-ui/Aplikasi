@@ -1,6 +1,6 @@
-# Vexmera Android
+# NimeKu Android
 
-Aplikasi ini membungkus `www/index.html` (Vexmera) menjadi APK dengan Capacitor.
+Aplikasi ini membungkus `www/index.html` (NimeKu) menjadi APK dengan Capacitor.
 
 ## Cara paling mudah: build otomatis di GitHub (tanpa install apa pun)
 1. Buat repository baru di GitHub, lalu upload semua isi folder ini
@@ -8,7 +8,7 @@ Aplikasi ini membungkus `www/index.html` (Vexmera) menjadi APK dengan Capacitor.
 2. Buka tab **Actions** → workflow **Build Android APK** → **Run workflow**
    (atau otomatis jalan setiap push ke `main`).
 3. Setelah hijau (sekitar 5-8 menit), buka run-nya, unduh artifact
-   **vexmera-debug-apk**, ekstrak, lalu pasang `app-debug.apk` di HP.
+   **nimeku-debug-apk**, ekstrak, lalu pasang `app-debug.apk` di HP.
    Aktifkan "Pasang dari sumber tidak dikenal" bila diminta.
 
 ## Build lokal (butuh Node 20, JDK 17, Android SDK)
