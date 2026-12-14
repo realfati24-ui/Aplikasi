@@ -1,6 +1,2 @@
-local.properties
-.gradle/
-build/
-*.iml
-.idea/
-*.apk
+node_modules/
+android/

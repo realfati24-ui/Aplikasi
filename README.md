@@ -1,47 +1,31 @@
-# Jayden Motion Studio
+# Vexmera Android
 
-Editor foto berbasis GPU (OpenGL ES 2.0) untuk Android. **Tanpa login, tanpa akun, tanpa internet.**
-Foto tidak pernah keluar dari perangkat.
+Aplikasi ini membungkus `www/index.html` (Vexmera) menjadi APK dengan Capacitor.
 
-## Fitur
-- Beranda baru dengan galeri efek yang bergerak, animasi buka-tutup antar layar, panel bawah yang bisa dilipat
-- **Siluet** (50 preset): area gelap jadi siluet dengan latar gradasi warna, ada versi terbalik
-- **1.650+ preset** (Siluet, Warna, Sinema, Potret, Neon, Glitch, Distorsi, Cahaya, Stilisasi, Blur, Kombo), **320 LUT 3D**, 42 efek dasar
-- **Stiker** (262): geser, cubit untuk memperbesar, putar dengan dua jari; atur opasitas
-- **Bingkai** (60, 9-slice sehingga tebal bingkai konsisten di semua rasio) dan **Overlay** (120)
-- Effect stack hingga 12 lapisan: intensitas, urutan, duplikat, nyalakan/matikan, hapus
-- **Undo / Redo**, tahan tombol mata untuk membandingkan dengan foto asli
-- **Simpan ke Galeri** (resolusi penuh) dan **Bagikan**
-- **Impor preset** dari file `.xml` / `.json` / `.alp` / `.zip` (tab *Preset Saya*), lihat `docs/FORMAT_PRESET.md`, lengkap dengan pratinjau otomatis, **ekspor/bagikan preset** sebagai XML
-- Favorit (tekan lama), Terbaru, pencarian, dan tombol Acak
+## Cara paling mudah: build otomatis di GitHub (tanpa install apa pun)
+1. Buat repository baru di GitHub, lalu upload semua isi folder ini
+   (termasuk folder `.github`).
+2. Buka tab **Actions** → workflow **Build Android APK** → **Run workflow**
+   (atau otomatis jalan setiap push ke `main`).
+3. Setelah hijau (sekitar 5-8 menit), buka run-nya, unduh artifact
+   **vexmera-debug-apk**, ekstrak, lalu pasang `app-debug.apk` di HP.
+   Aktifkan "Pasang dari sumber tidak dikenal" bila diminta.
 
-## Build
-Android Studio Koala+ / Gradle 8.7, JDK 17. Buka folder ini lalu **Run**. minSdk 26, targetSdk 34.
-Tidak ada konfigurasi tambahan (tanpa keystore, tanpa `credentials.properties`).
-
-## Ketahanan terhadap crash render
-- **Render off-screen**: GPU bekerja di thread sendiri (EGL pbuffer), tanpa `GLSurfaceView`. UI hanya menampilkan gambar hasil, jadi tidak pernah menunggu GPU dan tidak terpengaruh resize layout.
-- Setiap pass GL dibungkus try/catch + `glGetError`. Efek yang gagal dimatikan otomatis dan sisa stack tetap tampil.
-- Semua exception di thread GPU ditangkap; permintaan render beruntun digabung sehingga GPU yang sibuk tidak menumpuk antrean.
-- Ukuran gambar kerja 1600 px (1080 px di HP RAM kecil) dan dibatasi `GL_MAX_TEXTURE_SIZE`; ada fallback bertingkat jika memori kurang.
-- Jika sebuah frame terlalu lama (GPU lemah), resolusi *preview* diturunkan otomatis. Ekspor selalu resolusi penuh.
-- Data preset divalidasi saat dimuat (array uniform selalu sepanjang yang dibutuhkan; entri rusak dilewati).
-- Shader diperbaiki: `smoothstep` dengan edge sama (NaN di beberapa GPU), `atan(0,0)`, pembagian dengan nol.
-- Crash yang tetap terjadi dicatat ke `crash.log` dan ditampilkan di Beranda saat app dibuka lagi.
-
-## Jumlah file
-Proyek ini berisi **3.200+ file** (aset gambar, shader, katalog, kode). Rinciannya: 1.602 thumbnail preset, 320 LUT (strip + preview),
-262 stiker, 120 overlay (+ thumbnail), 60 bingkai (+ preview), 60 efek suara, 120 file `.cube`, shader, kode Kotlin, skrip.
-
-## Membuat ulang aset (opsional)
-Skrip Python di `tools/` (butuh `numpy`, `opencv-python`, `Pillow`). Jalankan dari root proyek:
-`gen_presets.py`, `gen_luts.py`, `gen_stickers.py`, `gen_overlays.py`, `gen_frames_demo.py`, `gen_siluet.py`.
-`fxlib.py` adalah port numpy dari shader family yang dipakai untuk membuat thumbnail.
-
-## Struktur kode
+## Build lokal (butuh Node 20, JDK 17, Android SDK)
 ```
-engine/   EffectRenderer (GL), GlUtil, ImageLoader, Exporter, StackItem, StackSerializer
-effects/  PresetCatalog, PresetImporter, PresetExporter, MediaCatalog, Library (gabungan seluruh pustaka), EffectCatalog
-ui/       HomeScreen, EditorScreen, EditorState (undo/redo), Components, Icons, Theme
-data/     Prefs (favorit, terbaru), UserPresets (preset hasil impor)
+npm install
+npx cap add android
+# tambahkan izin RECORD_AUDIO di android/app/src/main/AndroidManifest.xml
+npx cap sync android
+cd android && ./gradlew assembleDebug
 ```
+APK: `android/app/build/outputs/apk/debug/app-debug.apk`
+
+## Mengubah isi aplikasi
+Edit `www/index.html`, push lagi, lalu build ulang.
+
+## Catatan
+- APK debug cukup untuk dipakai pribadi. Untuk Play Store perlu APK/AAB release
+  yang ditandatangani (keystore sendiri).
+- Tombol "Simpan atau Bagikan Gambar" memakai plugin Filesystem dan Share
+  (sudah termasuk) lewat lembar bagikan Android.
