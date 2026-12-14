@@ -1,0 +1,24 @@
+.pl-slot{position:sticky;top:var(--st);z-index:10;width:100%;aspect-ratio:16/9;background:#000}
+.pl-ph{position:absolute;inset:0;display:grid;place-items:center;color:#c9cdea}
+.pl-ph.col{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:16px}
+.pl{position:absolute;inset:0;background:#000;color:#fff;overflow:hidden;user-select:none}
+.pl video,.pl iframe{width:100%;height:100%;border:0;background:#000;object-fit:contain}
+.pl.full{position:fixed;inset:0;z-index:999;height:100%}
+.pl-ov{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;background:linear-gradient(rgba(0,0,0,.6),transparent 30%,transparent 65%,rgba(0,0,0,.75));opacity:0;pointer-events:none;transition:opacity .2s}
+.pl.ui .pl-ov{opacity:1;pointer-events:auto}
+.pl-top,.pl-bot{display:flex;align-items:center;gap:6px;padding:8px 10px}
+.pl-top{padding-top:calc(8px + var(--st))}
+.pl:not(.full) [data-a=exit]{visibility:hidden}
+.pl-title{flex:1;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pl-mid{display:flex;align-items:center;justify-content:center;gap:28px}
+.pl-b{color:#fff;display:inline-grid;place-items:center;min-width:36px;height:36px;border-radius:50%}
+.pl-b.big{width:56px;height:56px}.pl-b.huge{width:68px;height:68px;background:rgba(0,0,0,.45)}
+.pl-b.txt{font-size:13px;font-weight:700;padding:0 6px}.pl-b.off{opacity:.45}
+.pl-t{font-size:12px;font-variant-numeric:tabular-nums;min-width:38px;text-align:center}
+.pl-seek{flex:1;padding:0;height:22px;border:0;background:none;accent-color:var(--ac)}
+.pl-spin{width:34px;height:34px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:var(--ac);animation:sp .8s linear infinite;position:absolute;top:50%;left:50%;margin:-17px 0 0 -17px;pointer-events:none}
+.pl-ph .pl-spin{position:static;margin:0}
+@keyframes sp{to{transform:rotate(360deg)}}
+.pl-err{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;padding:16px;background:rgba(0,0,0,.85);z-index:2}
+.pl-err p{margin:4px 0;font-size:14px}
+@media(orientation:landscape) and (max-height:500px){.pl-slot:not(:has(.full)){position:relative}.pl-mid{gap:48px}}

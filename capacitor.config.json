@@ -1,1 +1,8 @@
-{ "appId": "com.nimeku.app", "appName": "NimeKu", "webDir": "www", "backgroundColor": "#0b0c14" }
+{
+  "appId": "com.nimeku.app",
+  "appName": "NimeKu",
+  "webDir": "www",
+  "backgroundColor": "#0d0e14",
+  "server": { "androidScheme": "https" },
+  "android": { "allowMixedContent": true }
+}

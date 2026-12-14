@@ -1,0 +1,10 @@
+{
+  "16498": {
+    "1": "https://server-anda.example/shingeki/1.m3u8",
+    "2": { "url": "https://server-anda.example/shingeki/2.m3u8", "sub": "https://server-anda.example/shingeki/2.id.vtt" },
+    "3": [
+      { "url": "https://server-anda.example/shingeki/3-720.mp4", "label": "720p" },
+      { "url": "https://server-anda.example/shingeki/3-1080.mp4", "label": "1080p" }
+    ]
+  }
+}
