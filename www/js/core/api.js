@@ -40,3 +40,5 @@ const DETAIL = `query($id:Int){Media(id:$id,type:ANIME){${M} description(asHtml:
   relations{edges{relationType node{${M} type}}}
   recommendations(perPage:10,sort:RATING_DESC){nodes{mediaRecommendation{${M}}}}}}`;
 export const loadAnime = id => gql(DETAIL, { id }, 600000).then(d => d.Media);
+
+export const clearCache = () => cache.clear();

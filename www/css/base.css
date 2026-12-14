@@ -18,3 +18,4 @@ h2{font-size:16px;margin:0}
 .msg p{margin:6px 0 10px;line-height:1.5}
 .msg.wide{grid-column:1/-1}
 small{color:var(--mu)}
+:root[data-theme=sakura]{--bg:#1c0f17;--bg2:#27151f;--card:#2e1a26;--line:#4a2b3d;--tx:#ffeaf3;--mu:#d9a3bb;--ac:#ff7eb6;--ac2:#c77dff}

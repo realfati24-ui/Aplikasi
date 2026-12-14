@@ -1,13 +1,19 @@
 import { store } from './store.js';
 import { fixLegacy } from './api.js';
-export const STATUS = { plan: 'Ingin ditonton', now: 'Sedang ditonton', done: 'Selesai' };
+export const STATUS = { plan: 'Watchlist', now: 'Sedang ditonton', done: 'Sudah ditonton', hold: 'Berhenti menonton' };
 const legacy = () => { try { return JSON.parse(localStorage.getItem('nk_fav') || '[]'); } catch { return []; } };
+const raw = () => store.get('library', legacy()).map(fixLegacy);
 export const library = {
-  list: () => store.get('library', legacy()).map(fixLegacy),
-  get(id) { return this.list().find(x => x.id === id) || null; },
-  set(item, w) {
-    const l = this.list().filter(x => x.id !== item.id);
-    if (w) l.unshift({ ...item, w });
-    store.set('library', l);
+  raw,
+  replaceRaw: l => store.set('library', l),
+  list: () => raw().filter(x => x.w || x.fav || x.rating),
+  get: id => raw().find(x => x.id === id) || null,
+  // patch: {w, fav, rating}. Disimpan juga entri kosong supaya penghapusan ikut tersinkron.
+  update(item, patch) {
+    const all = raw(), old = all.find(x => x.id === item.id) || {};
+    const next = { ...item, ...old, ...patch, u: Date.now() };
+    store.set('library', [next, ...all.filter(x => x.id !== item.id)]);
+    dispatchEvent(new Event('nk:dirty'));
+    return next;
   },
 };

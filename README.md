@@ -1,40 +1,31 @@
-# NimeKu 2.0 (Android)
+# NimeKu 3.0 (Android)
 
-Katalog anime (data AniList) dengan **pemutar video bawaan**, riwayat tonton, koleksi, jadwal tayang, dan tema gelap/terang.
-Dibungkus menjadi APK dengan Capacitor. Seluruh ikon memakai SVG (`www/js/core/icons.js`), tanpa emoji.
+Aplikasi anime (data katalog AniList) dengan pemutar bawaan, komunitas, akun, unduhan offline, Premium, dan admin dashboard.
+Seluruh ikon memakai SVG buatan sendiri (`www/js/core/icons.js`), tanpa emoji.
 
-## Build APK (otomatis di GitHub)
-1. Buat repository, unggah seluruh isi folder ini (termasuk `.github`).
-2. Tab **Actions** > **Build Android APK** > **Run workflow**.
-3. Unduh artifact `nimeku-debug-apk`, pasang `app-debug.apk` di HP.
+**Mulai dari sini:** `docs/PANDUAN-SERVER.md` (membuat server, admin, video, Premium, iklan).
 
-## Build lokal
+## Isi proyek
 ```
-npm install
-npx cap add android
-npx cap sync android
-cd android && ./gradlew assembleDebug
-```
-
-## Struktur
-```
-www/index.html            pintu masuk
-www/css/                  base, layout, components, pages, player
-www/js/main.js            navigasi bawah + router
-www/js/core/              router, api AniList, store, settings, icons, progress, library
-www/js/ui/                card, section, topbar, modal, episodes, paginasi
-www/js/pages/             home, list, search, genres, schedule, detail, watch, library, settings
-www/js/player/            pemutar (HLS/MP4/YouTube), orientasi layar
-www/js/sources/           penyedia sumber video (pola URL, manifest JSON, file lokal)
-docs/manifest-contoh.json contoh manifest
+www/                 aplikasi (HTML/CSS/JS modular, dibungkus Capacitor)
+  js/core            router, api AniList, setelan, i18n, ikon, progres, koleksi
+  js/cloud           klien Supabase: login, sinkronisasi, komunitas, iklan, konfigurasi
+  js/pages           beranda, cari, detail, tonton, forum, profil, unduhan, premium, dll.
+  js/player          pemutar (HLS/MP4/YouTube), kualitas, subtitle, skip, PiP
+  js/downloads       unduhan offline (Range, jeda/lanjut)
+  js/notify          notifikasi lokal terjadwal
+backend/schema.sql   database Supabase (tabel, RLS, trigger, fungsi)
+admin/               admin dashboard (situs statis)
+scripts/             patch-android.py (PiP, deep link, izin), make-hls.sh (ffmpeg)
+docs/                panduan dan contoh manifest
+.github/workflows    build APK otomatis
 ```
 
-## Sumber video
-Aplikasi tidak membawa sumber video apa pun. Tambahkan sendiri di **Setelan > Sumber video**:
-- **Pola URL**, misal `https://server-anda.com/{id}/{ep}.m3u8`. Placeholder: `{id}` ID AniList, `{ep}`, `{ep2}`, `{ep3}`, `{slug}`, `{title}`.
-- **Manifest JSON**, lihat `docs/manifest-contoh.json` (kunci = ID AniList, lalu nomor episode; dukung `sub` berkas .vtt dan banyak kualitas).
-- **File perangkat**, tombol di halaman tonton untuk memutar video milik sendiri.
+## Build APK
+1. Isi `www/js/config.js` (lihat panduan Bagian 2). Tanpa ini aplikasi tetap jalan, hanya fitur server yang nonaktif.
+2. Unggah ke GitHub, lalu Actions > Build Android APK > Run workflow. Unduh artifact `nimeku-debug-apk`.
 
-Syarat server: HTTPS (atau HTTP, sudah diizinkan), dan header CORS (`Access-Control-Allow-Origin`) untuk HLS/subtitle.
-Untuk HLS tanpa internet saat pemutaran, taruh `hls.min.js` di `www/vendor/` (jika tidak ada, dimuat dari CDN jsDelivr).
-Format MKV umumnya tidak didukung WebView Android; gunakan MP4 (H.264/AAC) atau HLS.
+Lokal: `npm install && npx cap add android && python3 scripts/patch-android.py && npx cap sync android && cd android && ./gradlew assembleDebug`
+
+## Fitur yang sengaja belum ada
+Pembayaran otomatis Google Play Billing, notifikasi push (FCM), dan notifikasi "anime baru rilis". Lihat panduan Bagian 9 dan 11.

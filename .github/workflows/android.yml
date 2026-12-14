@@ -27,6 +27,9 @@ jobs:
       - name: Add Android platform
         run: npx cap add android
 
+      - name: Patch Android (PiP, deep link, izin)
+        run: python3 scripts/patch-android.py
+
       - name: Generate app icon
         continue-on-error: true
         run: npx capacitor-assets generate --android
